@@ -1,11 +1,18 @@
 package com.logictory.ui;
 
+import com.logictory.level.Level;
+import com.logictory.level.LevelCatalog;
+import com.logictory.level.LevelCategory;
+import com.logictory.level.ProgressStore;
 import com.logictory.ui.freeplay.GatePainter;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
+import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingConstants;
 import javax.swing.border.EmptyBorder;
 import java.awt.BorderLayout;
@@ -13,11 +20,15 @@ import java.awt.Color;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
+import java.awt.GridLayout;
 import java.awt.Insets;
-import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
 
-/** A local campaign catalog preview; level gameplay is not implemented yet. */
+/** Campaign level browser: one tab per category, with locked levels until the previous is cleared. */
 public final class LocalLevelSelectPanel extends JPanel {
     private static final Color TILE_BG = new Color(0x2a2c34);
     private static final Color SELECTED_BG = new Color(0x343741);
@@ -25,26 +36,33 @@ public final class LocalLevelSelectPanel extends JPanel {
     private static final Color GREEN = new Color(0x5fd07a);
     private static final Color CORAL = new Color(0xe88770);
 
-    private static final List<LevelPreview> LEVELS = List.of(
-            new LevelPreview("01", "First Signal", "Learn how a signal moves through a circuit.", "Basic", AMBER),
-            new LevelPreview("02", "Gate Basics", "Combine simple gates to shape an output.", "Basic", GREEN),
-            new LevelPreview("03", "Switchyard", "Route changing inputs through the right path.", "Combination", CORAL),
-            new LevelPreview("04", "Tower Grid", "Build a larger network from smaller logic blocks.", "Combination", AMBER),
-            new LevelPreview("05", "Final Circuit", "Bring the chapter skills together in one final design.", "Challenges", GREEN)
-    );
-
     private final Runnable onBack;
-    private final JPanel chapterList = new JPanel();
+    private final Consumer<Level> onPlay;
+    private final ProgressStore progress;
+    private final JTabbedPane tabs = new JTabbedPane();
+    private final Map<String, LevelTile> tiles = new HashMap<>();
+    private final Map<LevelCategory, List<Level>> levelsByCategory = new EnumMap<>(LevelCategory.class);
+
     private final JLabel previewChapter = new JLabel();
     private final JLabel previewNumber = new JLabel();
     private final JLabel previewName = new JLabel();
     private final JLabel previewDescription = new JLabel();
-    private final JLabel previewStatus = new JLabel("LEVEL PREVIEW ONLY  /  GAMEPLAY NOT AVAILABLE");
-    private final List<JButton> levelButtons = new ArrayList<>();
-    private LevelPreview selectedLevel;
+    private final JLabel previewMeta = new JLabel();
+    private final JLabel previewStatus = new JLabel();
+    private final JLabel previewLockNote = new JLabel();
+    private final JButton playButton = new JButton("Play Level");
 
-    public LocalLevelSelectPanel(Runnable onBack) {
+    private Level selectedLevel;
+    private boolean changingTab;
+
+    public LocalLevelSelectPanel(Runnable onBack, Consumer<Level> onPlay, ProgressStore progress) {
         this.onBack = onBack;
+        this.onPlay = onPlay;
+        this.progress = progress;
+        for (LevelCategory category : LevelCategory.values()) {
+            levelsByCategory.put(category, LevelCatalog.levels(category));
+        }
+
         setLayout(new BorderLayout(0, 22));
         setBackground(GatePainter.BG);
         setBorder(new EmptyBorder(22, 30, 24, 30));
@@ -52,7 +70,16 @@ public final class LocalLevelSelectPanel extends JPanel {
         add(buildContent(), BorderLayout.CENTER);
         add(buildFooter(), BorderLayout.SOUTH);
 
-        selectLevel(LEVELS.getLast());
+        refresh();
+        selectLevel(defaultLevel(LevelCategory.BASIC));
+    }
+
+    /** Re-reads progress and refreshes every lock state. */
+    public void refreshProgress() {
+        refresh();
+        if (selectedLevel != null) {
+            selectLevel(selectedLevel);
+        }
     }
 
     private JPanel buildHeader() {
@@ -83,7 +110,7 @@ public final class LocalLevelSelectPanel extends JPanel {
         JLabel title = new JLabel("Choose your next circuit");
         title.setForeground(GatePainter.TEXT);
         title.setFont(title.getFont().deriveFont(Font.BOLD, 26f));
-        JLabel subtitle = new JLabel("Explore the chapters and preview each level.");
+        JLabel subtitle = new JLabel("Thirty levels per category. Clear a level to unlock the next one.");
         subtitle.setForeground(GatePainter.TEXT_DIM);
         subtitle.setFont(subtitle.getFont().deriveFont(Font.PLAIN, 12f));
         heading.add(title, BorderLayout.NORTH);
@@ -105,7 +132,7 @@ public final class LocalLevelSelectPanel extends JPanel {
         listConstraints.weighty = 1;
         listConstraints.fill = GridBagConstraints.BOTH;
         listConstraints.insets = new Insets(0, 0, 0, 14);
-        content.add(buildChapterList(), listConstraints);
+        content.add(buildTabs(), listConstraints);
 
         GridBagConstraints previewConstraints = new GridBagConstraints();
         previewConstraints.gridx = 1;
@@ -118,90 +145,82 @@ public final class LocalLevelSelectPanel extends JPanel {
         return content;
     }
 
-    private JPanel buildChapterList() {
-        chapterList.setLayout(new GridBagLayout());
-        chapterList.setOpaque(false);
-        chapterList.setName("chapter-list");
-
-        List<String> chapters = LEVELS.stream().map(LevelPreview::chapter).distinct().toList();
-        int row = 0;
-        for (String chapter : chapters) {
-            List<LevelPreview> chapterLevels = LEVELS.stream()
-                    .filter(level -> level.chapter().equals(chapter))
-                    .toList();
-            JLabel heading = new JLabel(chapter.toUpperCase());
-            heading.setName("chapter-" + chapter.toLowerCase());
-            heading.setForeground(GatePainter.TEXT_DIM);
-            heading.setFont(heading.getFont().deriveFont(Font.BOLD, 11f));
-            GridBagConstraints headingConstraints = new GridBagConstraints();
-            headingConstraints.gridx = 0;
-            headingConstraints.gridy = row++;
-            headingConstraints.weightx = 1;
-            headingConstraints.fill = GridBagConstraints.HORIZONTAL;
-            headingConstraints.anchor = GridBagConstraints.WEST;
-            headingConstraints.insets = new Insets(3, 0, 7, 0);
-            chapterList.add(heading, headingConstraints);
-
-            for (LevelPreview level : chapterLevels) {
-                chapterList.add(createLevelButton(level), levelConstraints(row++));
-            }
+    private JTabbedPane buildTabs() {
+        tabs.setName("category-tabs");
+        tabs.setBackground(GatePainter.BG);
+        tabs.setForeground(GatePainter.TEXT);
+        tabs.setOpaque(false);
+        tabs.setFont(tabs.getFont().deriveFont(Font.BOLD, 14f));
+        for (LevelCategory category : LevelCategory.values()) {
+            JScrollPane scroll = new JScrollPane(buildCategoryGrid(category));
+            scroll.setName("category-scroll-" + category.name());
+            scroll.setBorder(null);
+            scroll.getViewport().setBackground(GatePainter.BG);
+            scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+            scroll.getVerticalScrollBar().setUnitIncrement(16);
+            tabs.addTab(category.displayName(), scroll);
         }
-
-        GridBagConstraints fillerConstraints = new GridBagConstraints();
-        fillerConstraints.gridx = 0;
-        fillerConstraints.gridy = row;
-        fillerConstraints.weighty = 1;
-        JPanel filler = new JPanel();
-        filler.setOpaque(false);
-        chapterList.add(filler, fillerConstraints);
-        return chapterList;
+        tabs.addChangeListener(event -> {
+            if (!changingTab) {
+                selectLevel(defaultLevel(currentCategory()));
+            }
+        });
+        return tabs;
     }
 
-    private GridBagConstraints levelConstraints(int row) {
-        GridBagConstraints constraints = new GridBagConstraints();
-        constraints.gridx = 0;
-        constraints.gridy = row;
-        constraints.weightx = 1;
-        constraints.fill = GridBagConstraints.HORIZONTAL;
-        constraints.insets = new Insets(0, 0, 6, 0);
-        return constraints;
+    private JPanel buildCategoryGrid(LevelCategory category) {
+        JPanel grid = new JPanel(new GridLayout(0, 3, 8, 8));
+        grid.setName("category-grid-" + category.name());
+        grid.setOpaque(true);
+        grid.setBackground(GatePainter.BG);
+        grid.setBorder(new EmptyBorder(10, 10, 10, 10));
+        for (Level level : levelsByCategory.get(category)) {
+            grid.add(createLevelTile(level));
+        }
+        return grid;
     }
 
-    private JButton createLevelButton(LevelPreview level) {
+    private JButton createLevelTile(Level level) {
         JButton button = new JButton();
-        button.setName("level-" + level.number());
+        button.setName("level-" + level.key());
         button.setHorizontalAlignment(SwingConstants.LEFT);
         button.setFocusPainted(false);
         button.setOpaque(true);
         button.setBackground(TILE_BG);
         button.setForeground(GatePainter.TEXT);
         button.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 3, 0, 0, level.accent()),
-                new EmptyBorder(10, 12, 10, 12)));
-        button.setLayout(new BorderLayout(12, 0));
+                BorderFactory.createMatteBorder(0, 3, 0, 0, accent(level.category())),
+                new EmptyBorder(9, 10, 9, 10)));
+        button.setLayout(new BorderLayout(10, 0));
 
-        JLabel number = new JLabel(level.number());
-        number.setForeground(level.accent());
+        JLabel number = new JLabel(level.displayNumber());
+        number.setName("level-number-" + level.key());
+        number.setForeground(accent(level.category()));
         number.setFont(number.getFont().deriveFont(Font.BOLD, 12f));
+
         JLabel name = new JLabel(level.name());
         name.setForeground(GatePainter.TEXT);
-        name.setFont(name.getFont().deriveFont(Font.BOLD, 13f));
-        JLabel hint = new JLabel("Preview  \u2192");
-        hint.setForeground(GatePainter.TEXT_DIM);
-        hint.setFont(hint.getFont().deriveFont(Font.PLAIN, 10f));
+        name.setFont(name.getFont().deriveFont(Font.BOLD, 12f));
+
+        JLabel status = new JLabel();
+        status.setName("level-status-" + level.key());
+        status.setFont(status.getFont().deriveFont(Font.BOLD, 9f));
+
         JPanel text = new JPanel(new BorderLayout(0, 3));
         text.setOpaque(false);
         text.add(name, BorderLayout.NORTH);
-        text.add(hint, BorderLayout.CENTER);
+        text.add(status, BorderLayout.CENTER);
+
         button.add(number, BorderLayout.WEST);
         button.add(text, BorderLayout.CENTER);
         button.addActionListener(event -> selectLevel(level));
-        levelButtons.add(button);
+
+        tiles.put(level.key(), new LevelTile(button, number, status));
         return button;
     }
 
     private JPanel buildPreview() {
-        JPanel preview = new JPanel(new BorderLayout(0, 18));
+        JPanel preview = new JPanel(new BorderLayout(0, 14));
         preview.setName("level-preview");
         preview.setBackground(TILE_BG);
         preview.setBorder(BorderFactory.createCompoundBorder(
@@ -233,19 +252,42 @@ public final class LocalLevelSelectPanel extends JPanel {
         previewDescription.setForeground(GatePainter.TEXT_DIM);
         previewDescription.setFont(previewDescription.getFont().deriveFont(Font.PLAIN, 13f));
         previewDescription.setVerticalAlignment(SwingConstants.TOP);
-        details.add(previewDescription, BorderLayout.CENTER);
+
+        JPanel body = new JPanel(new BorderLayout(0, 10));
+        body.setOpaque(false);
+        previewMeta.setName("preview-meta");
+        previewMeta.setForeground(GatePainter.TEXT_DIM);
+        previewMeta.setFont(previewMeta.getFont().deriveFont(Font.BOLD, 10f));
+        body.add(previewDescription, BorderLayout.NORTH);
+        body.add(previewMeta, BorderLayout.CENTER);
+        details.add(body, BorderLayout.CENTER);
         preview.add(details, BorderLayout.CENTER);
 
-        previewStatus.setForeground(CORAL);
-        previewStatus.setFont(previewStatus.getFont().deriveFont(Font.BOLD, 9f));
-        preview.add(previewStatus, BorderLayout.SOUTH);
+        JPanel footer = new JPanel(new BorderLayout(0, 8));
+        footer.setOpaque(false);
+        previewStatus.setName("preview-status");
+        previewStatus.setFont(previewStatus.getFont().deriveFont(Font.BOLD, 10f));
+        previewLockNote.setName("preview-lock-note");
+        previewLockNote.setForeground(GatePainter.TEXT_DIM);
+        previewLockNote.setFont(previewLockNote.getFont().deriveFont(Font.PLAIN, 11f));
+        playButton.setName("play-level");
+        playButton.setFocusable(false);
+        playButton.addActionListener(event -> {
+            if (selectedLevel != null && progress.isUnlocked(selectedLevel)) {
+                onPlay.accept(selectedLevel);
+            }
+        });
+        footer.add(previewStatus, BorderLayout.NORTH);
+        footer.add(previewLockNote, BorderLayout.CENTER);
+        footer.add(playButton, BorderLayout.SOUTH);
+        preview.add(footer, BorderLayout.SOUTH);
         return preview;
     }
 
     private JPanel buildFooter() {
         JPanel footer = new JPanel(new BorderLayout());
         footer.setOpaque(false);
-        JLabel count = new JLabel("05 LEVELS  /  03 CHAPTERS");
+        JLabel count = new JLabel("90 LEVELS  /  03 CATEGORIES");
         count.setForeground(GatePainter.TEXT_DIM);
         count.setFont(count.getFont().deriveFont(Font.BOLD, 10f));
         footer.add(count, BorderLayout.WEST);
@@ -257,23 +299,114 @@ public final class LocalLevelSelectPanel extends JPanel {
         return footer;
     }
 
-    private void selectLevel(LevelPreview level) {
-        selectedLevel = level;
-        previewChapter.setText(level.chapter().toUpperCase());
-        previewNumber.setText("LEVEL " + level.number());
-        previewName.setText(level.name());
-        previewDescription.setText("<html><div style='width: 210px'>" + level.description() + "</div></html>");
-        previewDescription.setToolTipText(level.description());
-        for (JButton button : levelButtons) {
-            boolean selected = button.getName().equals("level-" + level.number());
-            button.setBackground(selected ? SELECTED_BG : TILE_BG);
+    private void refresh() {
+        for (LevelCategory category : LevelCategory.values()) {
+            int cleared = progress.completedCount(category);
+            tabs.setTitleAt(category.ordinal(), category.displayName() + "  " + cleared + "/30");
+            for (Level level : levelsByCategory.get(category)) {
+                LevelTile tile = tiles.get(level.key());
+                if (tile == null) {
+                    continue;
+                }
+                boolean unlocked = progress.isUnlocked(level);
+                boolean completed = progress.isCompleted(level);
+                tile.button().setEnabled(unlocked);
+                tile.number().setForeground(unlocked ? accent(category) : GatePainter.TEXT_DIM);
+                if (completed) {
+                    tile.status().setText("CLEARED");
+                    tile.status().setForeground(GREEN);
+                } else if (unlocked) {
+                    tile.status().setText("READY  \u2192");
+                    tile.status().setForeground(AMBER);
+                } else {
+                    tile.status().setText("LOCKED");
+                    tile.status().setForeground(CORAL);
+                }
+            }
         }
     }
 
-    String selectedLevelName() {
-        return selectedLevel.name();
+    private void selectLevel(Level level) {
+        selectedLevel = level;
+        boolean unlocked = progress.isUnlocked(level);
+        boolean completed = progress.isCompleted(level);
+
+        previewChapter.setText(level.category().displayName().toUpperCase());
+        previewNumber.setText("LEVEL " + level.displayNumber());
+        previewName.setText(level.name());
+        previewDescription.setText("<html><div style='width: 210px'>" + level.description() + "</div></html>");
+        previewDescription.setToolTipText(level.description());
+        previewMeta.setText(level.inputCount() + (level.inputCount() == 1 ? " INPUT" : " INPUTS")
+                + "  /  " + level.outputCount() + (level.outputCount() == 1 ? " OUTPUT" : " OUTPUTS"));
+        playButton.setEnabled(unlocked);
+        playButton.setText(completed ? "Replay Level" : "Play Level");
+
+        if (completed) {
+            previewStatus.setText("CLEARED");
+            previewStatus.setForeground(GREEN);
+            previewLockNote.setText("Replay this level any time.");
+        } else if (unlocked) {
+            previewStatus.setText("READY TO PLAY");
+            previewStatus.setForeground(AMBER);
+            previewLockNote.setText("The goal table is shown once you start.");
+        } else {
+            previewStatus.setText("LOCKED");
+            previewStatus.setForeground(CORAL);
+            Level previous = LevelCatalog.level(level.category(), level.number() - 1);
+            previewLockNote.setText("Clear Level " + previous.displayNumber() + " to unlock this level.");
+        }
+
+        for (LevelTile tile : tiles.values()) {
+            tile.button().setBackground(TILE_BG);
+        }
+        LevelTile selectedTile = tiles.get(level.key());
+        if (selectedTile != null) {
+            selectedTile.button().setBackground(SELECTED_BG);
+        }
     }
 
-    private record LevelPreview(String number, String name, String description, String chapter, Color accent) {
+    private Level defaultLevel(LevelCategory category) {
+        List<Level> levels = levelsByCategory.get(category);
+        for (Level level : levels) {
+            if (progress.isUnlocked(level) && !progress.isCompleted(level)) {
+                return level;
+            }
+        }
+        return levels.getFirst();
+    }
+
+    private LevelCategory currentCategory() {
+        int index = tabs.getSelectedIndex();
+        return LevelCategory.values()[Math.max(0, Math.min(index, LevelCategory.values().length - 1))];
+    }
+
+    private static Color accent(LevelCategory category) {
+        return switch (category) {
+            case BASIC -> AMBER;
+            case COMBINATION -> GREEN;
+            case CHALLENGES -> CORAL;
+        };
+    }
+
+    /** Visible for tests; selecting a tab is done through the tabbed pane. */
+    Level selectedLevel() {
+        return selectedLevel;
+    }
+
+    String selectedLevelName() {
+        return selectedLevel == null ? "" : selectedLevel.name();
+    }
+
+    void selectCategory(LevelCategory category) {
+        changingTab = true;
+        try {
+            tabs.setSelectedIndex(category.ordinal());
+        } finally {
+            changingTab = false;
+        }
+        selectLevel(defaultLevel(category));
+    }
+
+    private record LevelTile(JButton button, JLabel number, JLabel status) {
     }
 }

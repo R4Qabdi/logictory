@@ -1,6 +1,8 @@
 package com.logictory.ui;
 
 import com.logictory.auth.UserSession;
+import com.logictory.level.Level;
+import com.logictory.level.ProgressStore;
 import com.logictory.ui.freeplay.FreeplayPanel;
 import com.logictory.ui.freeplay.SchematicsDialog;
 
@@ -15,11 +17,14 @@ import java.awt.Toolkit;
 public final class AppFrame extends JFrame {
     private static final String MENU = "menu";
     private static final String LEVEL_SELECT = "level-select";
+    private static final String LEVEL_PLAY = "level-play";
     private static final String FREEPLAY = "freeplay";
 
     private final CardLayout cards = new CardLayout();
     private final JPanel root = new JPanel(cards);
     private final FreeplayPanel freeplay;
+    private final LocalLevelSelectPanel levelSelect;
+    private final LevelPlayPanel levelPlay;
     private UserSession session;
     private boolean freeplayShown;
 
@@ -33,15 +38,18 @@ public final class AppFrame extends JFrame {
         setMinimumSize(new Dimension(760, 520));
         setLocationRelativeTo(null);
 
+        ProgressStore progress = new ProgressStore();
         MainMenuPanel menu = new MainMenuPanel(session, this::showFreeplay, this::setSession,
             this::showLevelSelect,
                 () -> showFreeplay(SchematicsDialog.SAVED_TAB),
                 () -> showFreeplay(SchematicsDialog.ONLINE_TAB));
-        LocalLevelSelectPanel levelSelect = new LocalLevelSelectPanel(this::showMenu);
+        levelSelect = new LocalLevelSelectPanel(this::showMenu, this::showLevel, progress);
+        levelPlay = new LevelPlayPanel(this::showLevelSelect, progress, levelSelect::refreshProgress);
         freeplay = new FreeplayPanel(this::showMenu, () -> this.session);
 
         root.add(menu, MENU);
         root.add(levelSelect, LEVEL_SELECT);
+        root.add(levelPlay, LEVEL_PLAY);
         root.add(freeplay, FREEPLAY);
         setContentPane(root);
         showMenu();
@@ -58,9 +66,18 @@ public final class AppFrame extends JFrame {
     }
 
     public void showLevelSelect() {
+        levelSelect.refreshProgress();
         setTitle("Logictory - Local Campaign");
         setJMenuBar(null);
         cards.show(root, LEVEL_SELECT);
+    }
+
+    /** Opens a campaign level on the play board. */
+    public void showLevel(Level level) {
+        levelPlay.open(level);
+        setTitle("Logictory - " + level.category().displayName() + " " + level.displayNumber());
+        setJMenuBar(null);
+        cards.show(root, LEVEL_PLAY);
     }
 
     public void showFreeplay() {

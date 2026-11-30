@@ -4,6 +4,9 @@ Logictory is a desktop logic-circuit sandbox built with Java Swing. Place and co
 
 ## Features
 
+- Local campaign with 90 levels: 30 Basic, 30 Combination, and 30 Challenges, each category in its own tab
+- Levels unlock in order; clear a level to open the next one, and progress is saved locally
+- Play each level on the circuit board and test it against the goal truth table
 - Drag-and-drop circuit editing with input, output, NOT, AND, OR, NAND, NOR, XOR, and XNOR gates
 - Multi-select, undo/redo, and copy/cut/paste editing
 - File, Edit, View, and Help menus with persisted preferences

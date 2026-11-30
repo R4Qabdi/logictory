@@ -19,6 +19,7 @@ import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.util.List;
 
 /** Left-hand palette; dragging an item drops a new gate onto the board. */
 public final class GatePalette extends JPanel {
@@ -26,6 +27,10 @@ public final class GatePalette extends JPanel {
     private static final Color ITEM_BG = new Color(0x2a2c34);
 
     public GatePalette(CircuitCanvas canvas) {
+        this(canvas, List.of(GateType.values()));
+    }
+
+    public GatePalette(CircuitCanvas canvas, List<GateType> types) {
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
         setBackground(PANEL_BG);
         setBorder(new EmptyBorder(14, 12, 14, 12));
@@ -37,7 +42,7 @@ public final class GatePalette extends JPanel {
         add(title);
         add(Box.createVerticalStrut(10));
 
-        for (GateType type : GateType.values()) {
+        for (GateType type : types) {
             add(new PaletteItem(type, canvas));
             add(Box.createVerticalStrut(6));
         }
