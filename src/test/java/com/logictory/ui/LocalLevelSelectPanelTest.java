@@ -12,18 +12,20 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
-import java.awt.Component;
-import java.awt.Container;
+import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static com.logictory.ui.SwingTestSupport.button;
+import static com.logictory.ui.SwingTestSupport.components;
+import static com.logictory.ui.SwingTestSupport.find;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/** Tests for {@link LocalLevelSelectPanel}: tabs, lock state, preview and navigation, on the EDT. */
 class LocalLevelSelectPanelTest {
 
     @TempDir
@@ -32,7 +34,7 @@ class LocalLevelSelectPanelTest {
     @Test
     void showsOneTabPerCategoryWithThirtyLevelsEach() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            LocalLevelSelectPanel panel = newPanel(new ProgressStore(tempDir.resolve("progress.properties")));
+            LocalLevelSelectPanel panel = newPanel(newProgress());
 
             JTabbedPane tabs = find(panel, JTabbedPane.class, "category-tabs");
             assertEquals(3, tabs.getTabCount());
@@ -48,8 +50,9 @@ class LocalLevelSelectPanelTest {
 
     @Test
     void onlyTheFirstLevelStartsUnlocked() throws Exception {
+        // "First" is per category: level 1 of every category is playable from the start.
         SwingUtilities.invokeAndWait(() -> {
-            LocalLevelSelectPanel panel = newPanel(new ProgressStore(tempDir.resolve("progress.properties")));
+            LocalLevelSelectPanel panel = newPanel(newProgress());
 
             assertTrue(button(panel, "level-BASIC.1").isEnabled());
             assertFalse(button(panel, "level-BASIC.2").isEnabled());
@@ -63,7 +66,7 @@ class LocalLevelSelectPanelTest {
 
     @Test
     void clearingALevelUnlocksTheNextOne() throws Exception {
-        ProgressStore progress = new ProgressStore(tempDir.resolve("progress.properties"));
+        ProgressStore progress = newProgress();
         SwingUtilities.invokeAndWait(() -> {
             LocalLevelSelectPanel panel = newPanel(progress);
             complete(progress, LevelCatalog.level(LevelCategory.BASIC, 1));
@@ -79,7 +82,7 @@ class LocalLevelSelectPanelTest {
     @Test
     void previewShowsTheGoalTable() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            LocalLevelSelectPanel panel = newPanel(new ProgressStore(tempDir.resolve("progress.properties")));
+            LocalLevelSelectPanel panel = newPanel(newProgress());
 
             JComponent preview = find(panel, JComponent.class, "level-preview");
             assertNotNull(preview);
@@ -92,12 +95,13 @@ class LocalLevelSelectPanelTest {
 
     @Test
     void selectingCategoryTabSelectsItsNextLevel() throws Exception {
-        ProgressStore progress = new ProgressStore(tempDir.resolve("progress.properties"));
+        ProgressStore progress = newProgress();
         SwingUtilities.invokeAndWait(() -> {
             LocalLevelSelectPanel panel = newPanel(progress);
             complete(progress, LevelCatalog.level(LevelCategory.BASIC, 1));
             panel.refreshProgress();
 
+            // BASIC 1 is cleared, so the next level to play is BASIC 2.
             panel.selectCategory(LevelCategory.BASIC);
             assertEquals("Inverter", panel.selectedLevelName());
 
@@ -112,73 +116,39 @@ class LocalLevelSelectPanelTest {
         AtomicBoolean returnedToMenu = new AtomicBoolean();
         SwingUtilities.invokeAndWait(() -> {
             LocalLevelSelectPanel panel = new LocalLevelSelectPanel(
-                    () -> returnedToMenu.set(true), level -> { },
-                    new ProgressStore(tempDir.resolve("progress.properties")));
+                    () -> returnedToMenu.set(true), level -> { }, newProgress());
             button(panel, "level-select-back").doClick();
         });
 
         assertTrue(returnedToMenu.get());
     }
 
-    private LocalLevelSelectPanel newPanel(ProgressStore progress) {
+    private ProgressStore newProgress() {
+        return new ProgressStore(tempDir.resolve("progress.properties"));
+    }
+
+    private static LocalLevelSelectPanel newPanel(ProgressStore progress) {
         return new LocalLevelSelectPanel(() -> { }, level -> { }, progress);
     }
 
     private static void complete(ProgressStore progress, Level level) {
         try {
             progress.complete(level);
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             throw new AssertionError(e);
         }
     }
 
-    private static List<JButton> levelTiles(Container container) {
-        List<JButton> found = new ArrayList<>();
-        for (JButton button : components(container, JButton.class)) {
-            if (button.getName() != null && button.getName().matches("level-[A-Z]+\\.[0-9]+")) {
-                found.add(button);
-            }
-        }
-        return found;
+    /** Level tile buttons, which are named "level-CATEGORY.N". */
+    private static List<JButton> levelTiles(JComponent container) {
+        return components(container, JButton.class).stream()
+                .filter(button -> button.getName() != null && button.getName().matches("level-[A-Z]+\\.[0-9]+"))
+                .toList();
     }
 
-    private static JButton button(Container container, String name) {
-        return find(container, JButton.class, name);
-    }
-
-    private static <T extends Component> T find(Container container, Class<T> type, String name) {
-        for (T component : components(container, type)) {
-            if (name.equals(component.getName())) {
-                return component;
-            }
-        }
-        throw new IllegalStateException("Missing component: " + name);
-    }
-
-    private static List<JComponent> namedComponents(Container container, String name) {
-        List<JComponent> found = new ArrayList<>();
-        for (JComponent component : components(container, JComponent.class)) {
-            if (name.equals(component.getName())) {
-                found.add(component);
-            }
-        }
-        return found;
-    }
-
-    private static <T extends Component> List<T> components(Container container, Class<T> type) {
-        List<T> found = new ArrayList<>();
-        collect(container, type, found);
-        return found;
-    }
-
-    private static <T extends Component> void collect(Container container, Class<T> type, List<T> found) {
-        for (Component component : container.getComponents()) {
-            if (type.isInstance(component)) {
-                found.add(type.cast(component));
-            }
-            if (component instanceof Container child) {
-                collect(child, type, found);
-            }
-        }
+    private static List<JComponent> namedComponents(JComponent container, String name) {
+        return components(container, JComponent.class).stream()
+                .filter(component -> name.equals(component.getName()))
+                .toList();
     }
 }

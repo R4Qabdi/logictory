@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
+/** Loading, saving and per-value fallback behaviour of {@link PreferencesStore}. */
 class PreferencesStoreTest {
 
     @TempDir
@@ -37,6 +38,7 @@ class PreferencesStoreTest {
 
     @Test
     void invalidValuesFallBackToDefaults() throws IOException {
+        // Unparseable values use defaults; an out-of-range scale is clamped rather than reset.
         Path file = tempDir.resolve("preferences.properties");
         Files.writeString(file, "wireStyle=UNKNOWN\nshowGrid=not-a-boolean\nuiScalePercent=999\n");
 

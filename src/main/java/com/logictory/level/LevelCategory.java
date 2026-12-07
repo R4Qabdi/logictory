@@ -12,6 +12,7 @@ public enum LevelCategory {
         this.displayName = displayName;
     }
 
+    /** Tab title shown to the player. */
     public String displayName() {
         return displayName;
     }

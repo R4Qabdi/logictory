@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/** Structure of the built-in campaign and correctness of the generated truth tables. */
 class LevelCatalogTest {
 
     @Test

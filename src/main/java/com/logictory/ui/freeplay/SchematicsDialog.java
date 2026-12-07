@@ -33,6 +33,7 @@ import java.awt.Window;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -41,15 +42,37 @@ import java.util.function.Supplier;
  *
  * <p>All database/file access runs on worker threads; the dialog stays responsive
  * even when MySQL is slow or offline.</p>
+ *
+ * <h2>Data flow</h2>
+ * <ul>
+ *   <li>Each tab keeps the full list it last loaded ({@link #savedAll} / {@link #onlineAll});
+ *       the visible list models are rebuilt from those by {@link #applyFilter()} whenever the
+ *       search text or the loaded data changes.</li>
+ *   <li>Loads are tagged with a request counter. A load that finishes after a newer one was
+ *       started is discarded, so rapid refreshes can't leave stale data on screen.</li>
+ *   <li>If loading the account's saved schematics fails (e.g. database offline), the dialog
+ *       falls back to locally stored schematics and shows the failure as a warning.</li>
+ *   <li>"Copy to Clipboard" loads the full schematic and hands it to the canvas' internal
+ *       clipboard, ready to paste on the board.</li>
+ * </ul>
  */
 public final class SchematicsDialog extends JDialog {
+    /** Tab index of the user's saved schematics. */
     public static final int SAVED_TAB = 0;
+    /** Tab index of published (community) schematics. */
     public static final int ONLINE_TAB = 1;
+
     private static final Color ERROR = new Color(0xd97777);
+    private static final int PREFERRED_WIDTH = 760;
+    private static final int PREFERRED_HEIGHT = 520;
+    private static final int MINIMUM_WIDTH = 620;
+    private static final int MINIMUM_HEIGHT = 420;
+    private static final float SMALL_FONT_SIZE = 11f;
 
     private final CircuitCanvas canvas;
     private final Supplier<UserSession> sessionSupplier;
     private final SchematicStore store;
+    /** False in contexts (levels) where the Online tab and publishing are hidden. */
     private final boolean showOnline;
 
     private final JTextField searchField = new JTextField(20);
@@ -66,24 +89,37 @@ public final class SchematicsDialog extends JDialog {
     private final JButton savedDelete = new JButton("Delete");
     private final JButton onlineCopy = new JButton("Copy to Clipboard");
 
+    /** Unfiltered results of the latest completed load, per tab. */
     private List<SchematicSummary> savedAll = List.of();
     private List<SchematicSummary> onlineAll = List.of();
 
+    /** Incremented per load; only the newest load's result is applied. */
     private int savedRequest;
     private int onlineRequest;
+    /** Name to select once the next saved-list refresh completes (after a save). */
     private String pendingSelection;
 
+    /** Opens on the Saved tab with the Online tab available. */
     public SchematicsDialog(Window owner, CircuitCanvas canvas,
                             Supplier<UserSession> sessionSupplier, SchematicStore store) {
         this(owner, canvas, sessionSupplier, store, SAVED_TAB);
     }
 
+    /** Opens on {@code initialTab} with the Online tab available. */
     public SchematicsDialog(Window owner, CircuitCanvas canvas,
                             Supplier<UserSession> sessionSupplier, SchematicStore store,
                             int initialTab) {
         this(owner, canvas, sessionSupplier, store, initialTab, true);
     }
 
+    /**
+     * Builds the dialog and immediately starts loading its lists in the background.
+     *
+     * @param canvas          board whose selection is saved and whose clipboard receives copies
+     * @param sessionSupplier current user, queried for each operation
+     * @param initialTab      {@link #SAVED_TAB} or {@link #ONLINE_TAB}
+     * @param showOnline      whether to offer the Online tab and publishing
+     */
     public SchematicsDialog(Window owner, CircuitCanvas canvas,
                             Supplier<UserSession> sessionSupplier, SchematicStore store,
                             int initialTab, boolean showOnline) {
@@ -95,8 +131,8 @@ public final class SchematicsDialog extends JDialog {
 
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setContentPane(buildContent());
-        setPreferredSize(new Dimension(760, 520));
-        setMinimumSize(new Dimension(620, 420));
+        setPreferredSize(new Dimension(PREFERRED_WIDTH, PREFERRED_HEIGHT));
+        setMinimumSize(new Dimension(MINIMUM_WIDTH, MINIMUM_HEIGHT));
         pack();
         setLocationRelativeTo(owner);
         if (showOnline && initialTab == ONLINE_TAB) {
@@ -110,32 +146,27 @@ public final class SchematicsDialog extends JDialog {
         SwingUtilities.invokeLater(searchField::requestFocusInWindow);
     }
 
+    /**
+     * Same as {@link #SchematicsDialog(Window, CircuitCanvas, Supplier, SchematicStore, int, boolean)};
+     * {@code uiScalePercent} is currently ignored (scaling is applied globally).
+     */
+    public SchematicsDialog(Window owner, CircuitCanvas canvas,
+                            Supplier<UserSession> sessionSupplier, SchematicStore store,
+                            int initialTab, boolean showOnline, int uiScalePercent) {
+        this(owner, canvas, sessionSupplier, store, initialTab, showOnline);
+    }
+
+    // ---------------------------------------------------------------- layout
+
     private JPanel buildContent() {
         JPanel root = new JPanel(new BorderLayout(12, 12));
         root.setBorder(BorderFactory.createEmptyBorder(16, 18, 14, 18));
+        root.add(buildHeader(), BorderLayout.NORTH);
 
-        JPanel header = new JPanel(new BorderLayout(12, 0));
-        JLabel title = new JLabel("Schematics");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 18f));
-        JPanel search = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        JLabel searchLabel = new JLabel("Search by name:");
-        searchLabel.setForeground(GatePainter.TEXT_DIM);
-        searchField.putClientProperty("JTextField.placeholderText", "Type a schematic name");
-        search.add(searchLabel);
-        search.add(searchField);
-        header.add(title, BorderLayout.WEST);
-        header.add(search, BorderLayout.EAST);
-        root.add(header, BorderLayout.NORTH);
-
-        savedList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        onlineList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        savedList.setCellRenderer(new SchematicCellRenderer());
-        onlineList.setCellRenderer(new SchematicCellRenderer());
-
-        savedStatus.setForeground(GatePainter.TEXT_DIM);
-        savedStatus.setFont(savedStatus.getFont().deriveFont(Font.PLAIN, 11f));
-        onlineStatus.setForeground(GatePainter.TEXT_DIM);
-        onlineStatus.setFont(onlineStatus.getFont().deriveFont(Font.PLAIN, 11f));
+        configureList(savedList);
+        configureList(onlineList);
+        styleStatus(savedStatus);
+        styleStatus(onlineStatus);
 
         tabs.addTab("Saved", buildSavedTab());
         if (showOnline) {
@@ -145,32 +176,11 @@ public final class SchematicsDialog extends JDialog {
         }
         root.add(tabs, BorderLayout.CENTER);
 
-        JPanel footer = new JPanel(new BorderLayout(12, 0));
-        JLabel hint = new JLabel("Save the selected gates, or the whole board when nothing is selected.");
-        hint.setForeground(GatePainter.TEXT_DIM);
-        hint.setFont(hint.getFont().deriveFont(Font.PLAIN, 11f));
         JButton close = new JButton("Close");
         close.addActionListener(e -> dispose());
-        footer.add(hint, BorderLayout.WEST);
-        footer.add(close, BorderLayout.EAST);
-        root.add(footer, BorderLayout.SOUTH);
+        root.add(buildFooter(close), BorderLayout.SOUTH);
 
-        searchField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override
-            public void insertUpdate(DocumentEvent e) {
-                applyFilter();
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e) {
-                applyFilter();
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e) {
-                applyFilter();
-            }
-        });
+        searchField.getDocument().addDocumentListener(onAnyChange(this::applyFilter));
 
         savedList.addListSelectionListener(e -> updateSelectionButtons());
         onlineList.addListSelectionListener(e -> updateSelectionButtons());
@@ -184,168 +194,191 @@ public final class SchematicsDialog extends JDialog {
         return root;
     }
 
+    private JPanel buildHeader() {
+        JPanel header = new JPanel(new BorderLayout(12, 0));
+        JLabel title = new JLabel("Schematics");
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 18f));
+        JPanel search = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        JLabel searchLabel = new JLabel("Search by name:");
+        searchLabel.setForeground(GatePainter.TEXT_DIM);
+        // Placeholder hint; honoured by FlatLaf, ignored by other look-and-feels.
+        searchField.putClientProperty("JTextField.placeholderText", "Type a schematic name");
+        search.add(searchLabel);
+        search.add(searchField);
+        header.add(title, BorderLayout.WEST);
+        header.add(search, BorderLayout.EAST);
+        return header;
+    }
+
+    private static JPanel buildFooter(JButton close) {
+        JPanel footer = new JPanel(new BorderLayout(12, 0));
+        JLabel hint = new JLabel("Save the selected gates, or the whole board when nothing is selected.");
+        hint.setForeground(GatePainter.TEXT_DIM);
+        hint.setFont(hint.getFont().deriveFont(Font.PLAIN, SMALL_FONT_SIZE));
+        footer.add(hint, BorderLayout.WEST);
+        footer.add(close, BorderLayout.EAST);
+        return footer;
+    }
+
+    private static void configureList(JList<SchematicSummary> list) {
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        list.setCellRenderer(new SchematicCellRenderer());
+    }
+
+    private static void styleStatus(JLabel status) {
+        status.setForeground(GatePainter.TEXT_DIM);
+        status.setFont(status.getFont().deriveFont(Font.PLAIN, SMALL_FONT_SIZE));
+    }
+
     private JPanel buildSavedTab() {
-        JPanel panel = new JPanel(new BorderLayout(8, 8));
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 6, 6, 6));
-
-        JScrollPane scroll = new JScrollPane(savedList);
-        scroll.setBorder(BorderFactory.createLineBorder(GatePainter.BORDER));
-        panel.add(savedStatus, BorderLayout.NORTH);
-        panel.add(scroll, BorderLayout.CENTER);
-
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         JButton saveSelection = new JButton("Save Schematic...");
         saveSelection.addActionListener(e -> saveSelection());
         JButton refresh = new JButton("Refresh");
         refresh.addActionListener(e -> refreshSaved());
-        buttons.add(saveSelection);
-        buttons.add(savedCopy);
-        buttons.add(savedPublish);
-        buttons.add(savedDelete);
-        buttons.add(refresh);
-        panel.add(buttons, BorderLayout.SOUTH);
-        return panel;
+        return buildListTab(savedList, savedStatus,
+                saveSelection, savedCopy, savedPublish, savedDelete, refresh);
     }
 
     private JPanel buildOnlineTab() {
+        JButton refresh = new JButton("Refresh");
+        refresh.addActionListener(e -> refreshOnline(true));
+        return buildListTab(onlineList, onlineStatus, onlineCopy, refresh);
+    }
+
+    /** A tab with a status line on top, the scrolling list in the middle and buttons below. */
+    private static JPanel buildListTab(JList<SchematicSummary> list, JLabel status, JButton... buttons) {
         JPanel panel = new JPanel(new BorderLayout(8, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(10, 6, 6, 6));
 
-        JScrollPane scroll = new JScrollPane(onlineList);
+        JScrollPane scroll = new JScrollPane(list);
         scroll.setBorder(BorderFactory.createLineBorder(GatePainter.BORDER));
-        panel.add(onlineStatus, BorderLayout.NORTH);
+        panel.add(status, BorderLayout.NORTH);
         panel.add(scroll, BorderLayout.CENTER);
 
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        JButton refresh = new JButton("Refresh");
-        refresh.addActionListener(e -> refreshOnline(true));
-        buttons.add(onlineCopy);
-        buttons.add(refresh);
-        panel.add(buttons, BorderLayout.SOUTH);
+        JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        for (JButton button : buttons) {
+            buttonRow.add(button);
+        }
+        panel.add(buttonRow, BorderLayout.SOUTH);
         return panel;
     }
 
+    // ---------------------------------------------------------------- loading
+
+    /**
+     * Reloads the Saved tab. Tries the account's schematics first; on failure falls back to
+     * local files and reports the original error as a warning.
+     */
     private void refreshSaved() {
         UserSession session = sessionSupplier.get();
         int request = ++savedRequest;
-        savedStatus.setForeground(GatePainter.TEXT_DIM);
-        savedStatus.setText("Loading saved schematics...");
+        setStatus(savedStatus, "Loading saved schematics...");
 
-        new SwingWorker<LoadResult<List<SchematicSummary>>, Void>() {
-            @Override
-            protected LoadResult<List<SchematicSummary>> doInBackground() {
+        runInBackground(() -> {
+            try {
+                return new LoadResult<>(store.listSavedSummaries(session), null);
+            } catch (SchematicException e) {
                 try {
-                    return new LoadResult<>(store.listSavedSummaries(session), null);
-                } catch (SchematicException e) {
-                    try {
-                        return new LoadResult<>(store.listLocalSummaries(), e.getMessage());
-                    } catch (SchematicException localFailure) {
-                        return new LoadResult<>(List.of(), e.getMessage());
-                    }
+                    return new LoadResult<>(store.listLocalSummaries(), e.getMessage());
+                } catch (SchematicException localFailure) {
+                    return new LoadResult<>(List.<SchematicSummary>of(), e.getMessage());
                 }
             }
-
-            @Override
-            protected void done() {
-                if (request != savedRequest || isCancelled()) {
-                    return;
-                }
-                try {
-                    LoadResult<List<SchematicSummary>> result = get();
-                    savedAll = result.value();
-                    if (result.warning() == null) {
-                        savedStatus.setForeground(GatePainter.TEXT_DIM);
-                        savedStatus.setText(savedAll.isEmpty()
-                                ? "No saved schematics yet."
-                                : savedAll.size() + " saved schematic(s).");
-                    } else {
-                        savedStatus.setForeground(ERROR);
-                        savedStatus.setText(savedAll.isEmpty()
-                                ? result.warning()
-                                : result.warning() + " Showing " + savedAll.size() + " local schematic(s).");
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                } catch (ExecutionException e) {
-                    savedAll = List.of();
-                    savedStatus.setForeground(ERROR);
-                    savedStatus.setText("Could not load saved schematics.");
-                }
-                applyFilter();
-                if (pendingSelection != null) {
-                    selectByName(savedList, savedModel, pendingSelection);
-                    pendingSelection = null;
-                }
+        }, result -> {
+            if (request != savedRequest) {
+                return; // superseded by a newer refresh
             }
-        }.execute();
+            savedAll = result.value();
+            if (result.warning() == null) {
+                setStatus(savedStatus, savedAll.isEmpty()
+                        ? "No saved schematics yet."
+                        : savedAll.size() + " saved schematic(s).");
+            } else {
+                setErrorStatus(savedStatus, savedAll.isEmpty()
+                        ? result.warning()
+                        : result.warning() + " Showing " + savedAll.size() + " local schematic(s).");
+            }
+            onSavedLoaded();
+        }, failure -> {
+            if (request != savedRequest) {
+                return;
+            }
+            savedAll = List.of();
+            setErrorStatus(savedStatus, "Could not load saved schematics.");
+            onSavedLoaded();
+        });
     }
 
+    private void onSavedLoaded() {
+        applyFilter();
+        if (pendingSelection != null) {
+            selectByName(savedList, savedModel, pendingSelection);
+            pendingSelection = null;
+        }
+    }
+
+    /**
+     * Reloads the Online tab.
+     *
+     * @param force bypass the store's cache of online summaries
+     */
     private void refreshOnline(boolean force) {
         if (!showOnline) {
             return;
         }
         int request = ++onlineRequest;
-        onlineStatus.setForeground(GatePainter.TEXT_DIM);
-        onlineStatus.setText("Loading online schematics...");
+        setStatus(onlineStatus, "Loading online schematics...");
 
-        new SwingWorker<LoadResult<List<SchematicSummary>>, Void>() {
-            @Override
-            protected LoadResult<List<SchematicSummary>> doInBackground() {
-                try {
-                    return new LoadResult<>(store.listOnlineSummaries(force), null);
-                } catch (SchematicException e) {
-                    return new LoadResult<>(List.of(), e.getMessage());
-                }
+        runInBackground(() -> {
+            try {
+                return new LoadResult<>(store.listOnlineSummaries(force), null);
+            } catch (SchematicException e) {
+                return new LoadResult<>(List.<SchematicSummary>of(), e.getMessage());
             }
-
-            @Override
-            protected void done() {
-                if (request != onlineRequest || isCancelled()) {
-                    return;
-                }
-                try {
-                    LoadResult<List<SchematicSummary>> result = get();
-                    onlineAll = result.value();
-                    if (result.warning() == null) {
-                        onlineStatus.setForeground(GatePainter.TEXT_DIM);
-                        onlineStatus.setText(onlineAll.isEmpty()
-                                ? "No online schematics found."
-                                : onlineAll.size() + " online schematic(s).");
-                    } else {
-                        onlineStatus.setForeground(ERROR);
-                        onlineStatus.setText(result.warning());
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                } catch (ExecutionException e) {
-                    onlineAll = List.of();
-                    onlineStatus.setForeground(ERROR);
-                    onlineStatus.setText("Could not load online schematics.");
-                }
-                applyFilter();
+        }, result -> {
+            if (request != onlineRequest) {
+                return; // superseded by a newer refresh
             }
-        }.execute();
+            onlineAll = result.value();
+            if (result.warning() == null) {
+                setStatus(onlineStatus, onlineAll.isEmpty()
+                        ? "No online schematics found."
+                        : onlineAll.size() + " online schematic(s).");
+            } else {
+                setErrorStatus(onlineStatus, result.warning());
+            }
+            applyFilter();
+        }, failure -> {
+            if (request != onlineRequest) {
+                return;
+            }
+            onlineAll = List.of();
+            setErrorStatus(onlineStatus, "Could not load online schematics.");
+            applyFilter();
+        });
     }
 
+    // ---------------------------------------------------------------- filtering and selection
+
+    /** Rebuilds both visible lists from the loaded data and the current search text. */
     private void applyFilter() {
         String query = searchField.getText().trim().toLowerCase(Locale.ROOT);
-        savedModel.clear();
-        for (SchematicSummary schematic : savedAll) {
-            if (matches(schematic, query)) {
-                savedModel.addElement(schematic);
-            }
-        }
-        onlineModel.clear();
-        for (SchematicSummary schematic : onlineAll) {
-            if (matches(schematic, query)) {
-                onlineModel.addElement(schematic);
-            }
-        }
+        fillFiltered(savedModel, savedAll, query);
+        fillFiltered(onlineModel, onlineAll, query);
         updateSelectionButtons();
     }
 
+    private static void fillFiltered(DefaultListModel<SchematicSummary> model,
+                                     List<SchematicSummary> all, String query) {
+        model.clear();
+        for (SchematicSummary schematic : all) {
+            if (matches(schematic, query)) {
+                model.addElement(schematic);
+            }
+        }
+    }
+
+    /** Case-insensitive substring match on name or author; {@code query} is already lower-case. */
     private static boolean matches(SchematicSummary schematic, String query) {
         if (query.isEmpty()) {
             return true;
@@ -366,79 +399,75 @@ public final class SchematicsDialog extends JDialog {
         onlineCopy.setEnabled(onlineSelected);
     }
 
+    private static void selectByName(JList<SchematicSummary> list, DefaultListModel<SchematicSummary> model,
+                                     String name) {
+        for (int i = 0; i < model.size(); i++) {
+            if (model.get(i).name().equalsIgnoreCase(name)) {
+                list.setSelectedIndex(i);
+                list.ensureIndexIsVisible(i);
+                return;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- actions
+
+    /**
+     * Saves the board selection (or whole board) under a user-chosen name, then refreshes the
+     * Saved tab and selects the new entry.
+     */
     private void saveSelection() {
         CircuitState state = canvas.schematicState();
         String name = JOptionPane.showInputDialog(this,
                 "Name this schematic:", "Save Schematic", JOptionPane.QUESTION_MESSAGE);
         if (name == null) {
-            return;
+            return; // cancelled
         }
         String cleanName = name.trim();
         UserSession session = sessionSupplier.get();
-        savedStatus.setForeground(GatePainter.TEXT_DIM);
-        savedStatus.setText("Saving \"" + cleanName + "\"...");
+        setStatus(savedStatus, "Saving \"" + cleanName + "\"...");
         tabs.setSelectedIndex(SAVED_TAB);
 
-        new SwingWorker<Void, Void>() {
-            @Override
-            protected Void doInBackground() throws SchematicException {
-                store.saveSaved(session, cleanName, state);
-                return null;
-            }
-
-            @Override
-            protected void done() {
-                try {
-                    get();
-                    pendingSelection = cleanName;
-                    refreshSaved();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } catch (ExecutionException e) {
-                    Throwable cause = e.getCause();
-                    savedStatus.setForeground(ERROR);
-                    savedStatus.setText("Could not save the schematic.");
-                    showError(cause == null ? "Could not save the schematic." : cause.getMessage());
-                    refreshSaved();
-                }
-            }
-        }.execute();
+        runInBackground(() -> {
+            store.saveSaved(session, cleanName, state);
+            return null;
+        }, ignored -> {
+            pendingSelection = cleanName;
+            refreshSaved();
+        }, failure -> {
+            setErrorStatus(savedStatus, "Could not save the schematic.");
+            showError(messageOr(failure, "Could not save the schematic."));
+            refreshSaved();
+        });
     }
 
+    /**
+     * Loads the selected schematic's full contents and puts it on the canvas clipboard.
+     *
+     * @param saved whether {@code list} is the Saved list (otherwise Online)
+     */
     private void copySelected(JList<SchematicSummary> list, boolean saved) {
         SchematicSummary schematic = list.getSelectedValue();
         if (schematic == null) {
             return;
         }
         JLabel status = saved ? savedStatus : onlineStatus;
-        status.setForeground(GatePainter.TEXT_DIM);
-        status.setText("Loading \"" + schematic.name() + "\"...");
+        setStatus(status, "Loading \"" + schematic.name() + "\"...");
         UserSession session = sessionSupplier.get();
 
-        new SwingWorker<CircuitState, Void>() {
-            @Override
-            protected CircuitState doInBackground() throws SchematicException {
-                return saved ? store.loadSaved(session, schematic) : store.loadOnline(schematic);
-            }
-
-            @Override
-            protected void done() {
-                try {
-                    canvas.copyState(get());
-                    status.setForeground(GatePainter.TEXT_DIM);
-                    status.setText("Copied \"" + schematic.name() + "\" to the clipboard.");
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } catch (ExecutionException e) {
-                    Throwable cause = e.getCause();
-                    status.setForeground(ERROR);
-                    status.setText(cause == null ? "Could not load the schematic." : cause.getMessage());
-                    showError(cause == null ? "Could not load the schematic." : cause.getMessage());
-                }
-            }
-        }.execute();
+        runInBackground(
+                () -> saved ? store.loadSaved(session, schematic) : store.loadOnline(schematic),
+                state -> {
+                    canvas.copyState(state);
+                    setStatus(status, "Copied \"" + schematic.name() + "\" to the clipboard.");
+                }, failure -> {
+                    String message = messageOr(failure, "Could not load the schematic.");
+                    setErrorStatus(status, message);
+                    showError(message);
+                });
     }
 
+    /** Publishes the selected saved schematic; requires a signed-in (non-guest) account. */
     private void publishSaved() {
         if (!showOnline) {
             return;
@@ -454,32 +483,19 @@ public final class SchematicsDialog extends JDialog {
                     "Publish Online", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        savedStatus.setForeground(GatePainter.TEXT_DIM);
-        savedStatus.setText("Publishing \"" + schematic.name() + "\"...");
+        setStatus(savedStatus, "Publishing \"" + schematic.name() + "\"...");
 
-        new SwingWorker<Void, Void>() {
-            @Override
-            protected Void doInBackground() throws SchematicException {
-                CircuitState state = store.loadSaved(session, schematic);
-                store.publish(session, schematic.name(), state);
-                return null;
-            }
-
-            @Override
-            protected void done() {
-                try {
-                    get();
-                    tabs.setSelectedIndex(ONLINE_TAB);
-                    refreshOnline(true);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } catch (ExecutionException e) {
-                    Throwable cause = e.getCause();
-                    showError(cause == null ? "Could not publish the schematic." : cause.getMessage());
-                    refreshSaved();
-                }
-            }
-        }.execute();
+        runInBackground(() -> {
+            CircuitState state = store.loadSaved(session, schematic);
+            store.publish(session, schematic.name(), state);
+            return null;
+        }, ignored -> {
+            tabs.setSelectedIndex(ONLINE_TAB);
+            refreshOnline(true);
+        }, failure -> {
+            showError(messageOr(failure, "Could not publish the schematic."));
+            refreshSaved();
+        });
     }
 
     private void deleteSaved() {
@@ -494,48 +510,99 @@ public final class SchematicsDialog extends JDialog {
             return;
         }
         UserSession session = sessionSupplier.get();
-        savedStatus.setForeground(GatePainter.TEXT_DIM);
-        savedStatus.setText("Deleting \"" + schematic.name() + "\"...");
+        setStatus(savedStatus, "Deleting \"" + schematic.name() + "\"...");
 
-        new SwingWorker<Void, Void>() {
-            @Override
-            protected Void doInBackground() throws SchematicException {
-                store.deleteSaved(session, schematic);
-                return null;
-            }
-
-            @Override
-            protected void done() {
-                try {
-                    get();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } catch (ExecutionException e) {
-                    Throwable cause = e.getCause();
-                    showError(cause == null ? "Could not delete the schematic." : cause.getMessage());
-                }
-                refreshSaved();
-            }
-        }.execute();
+        runInBackground(() -> {
+            store.deleteSaved(session, schematic);
+            return null;
+        }, ignored -> refreshSaved(), failure -> {
+            showError(messageOr(failure, "Could not delete the schematic."));
+            refreshSaved();
+        });
     }
 
-    private void selectByName(JList<SchematicSummary> list, DefaultListModel<SchematicSummary> model, String name) {
-        for (int i = 0; i < model.size(); i++) {
-            if (model.get(i).name().equalsIgnoreCase(name)) {
-                list.setSelectedIndex(i);
-                list.ensureIndexIsVisible(i);
-                return;
-            }
-        }
+    // ---------------------------------------------------------------- helpers
+
+    private static void setStatus(JLabel status, String text) {
+        status.setForeground(GatePainter.TEXT_DIM);
+        status.setText(text);
+    }
+
+    private static void setErrorStatus(JLabel status, String text) {
+        status.setForeground(ERROR);
+        status.setText(text);
     }
 
     private void showError(String message) {
         JOptionPane.showMessageDialog(this, message, "Schematics", JOptionPane.ERROR_MESSAGE);
     }
 
+    /** The failure's own message, or {@code fallback} when there is no cause to report. */
+    private static String messageOr(Throwable failure, String fallback) {
+        return failure == null ? fallback : failure.getMessage();
+    }
+
+    /**
+     * Runs {@code task} on a {@link SwingWorker} thread and then, back on the EDT, calls
+     * {@code onSuccess} with its result or {@code onFailure} with the exception it threw
+     * (possibly {@code null}). Interruption is propagated and neither callback runs.
+     */
+    private static <T> void runInBackground(BackgroundTask<T> task,
+                                            Consumer<T> onSuccess, Consumer<Throwable> onFailure) {
+        new SwingWorker<T, Void>() {
+            @Override
+            protected T doInBackground() throws Exception {
+                return task.call();
+            }
+
+            @Override
+            protected void done() {
+                T value;
+                try {
+                    value = get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (ExecutionException e) {
+                    onFailure.accept(e.getCause());
+                    return;
+                }
+                onSuccess.accept(value);
+            }
+        }.execute();
+    }
+
+    /** Document listener that runs {@code action} on every insert, remove or attribute change. */
+    private static DocumentListener onAnyChange(Runnable action) {
+        return new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                action.run();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                action.run();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                action.run();
+            }
+        };
+    }
+
+    /** Work for {@link #runInBackground}; may throw (typically {@link SchematicException}). */
+    @FunctionalInterface
+    private interface BackgroundTask<T> {
+        T call() throws Exception;
+    }
+
+    /** A loaded list plus an optional warning to show instead of the normal count message. */
     private record LoadResult<T>(T value, String warning) {
     }
 
+    /** Renders "name   —   author   (local)", omitting the parts that don't apply. */
     private static final class SchematicCellRenderer extends DefaultListCellRenderer {
         @Override
         public Component getListCellRendererComponent(JList<?> list, Object value,
@@ -554,31 +621,5 @@ public final class SchematicsDialog extends JDialog {
             }
             return this;
         }
-    }
-
-    public SchematicsDialog(Window owner, CircuitCanvas canvas,
-                            Supplier<UserSession> sessionSupplier, SchematicStore store,
-                            int initialTab, boolean showOnline, int uiScalePercent) {
-        super(owner, "Schematics", ModalityType.APPLICATION_MODAL);
-        this.canvas = canvas;
-        this.sessionSupplier = sessionSupplier;
-        this.store = store;
-        this.showOnline = showOnline;
-
-        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        setContentPane(buildContent());
-        setPreferredSize(new Dimension(760, 520));
-        setMinimumSize(new Dimension(620, 420));
-        pack();
-        setLocationRelativeTo(owner);
-        if (showOnline && initialTab == ONLINE_TAB) {
-            tabs.setSelectedIndex(ONLINE_TAB);
-        }
-
-        refreshSaved();
-        if (showOnline) {
-            refreshOnline(false);
-        }
-        SwingUtilities.invokeLater(searchField::requestFocusInWindow);
     }
 }

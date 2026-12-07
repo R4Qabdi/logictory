@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/** Unlock rules and on-disk persistence of {@link ProgressStore}. */
 class ProgressStoreTest {
 
     @TempDir

@@ -39,8 +39,23 @@ import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/** Freeplay board embedded in the main window: palette on the left, board in the centre. */
+/**
+ * Freeplay board embedded in the main window: palette on the left, board in the centre,
+ * a two-row toolbar on top and a status bar at the bottom.
+ *
+ * <p>The panel also owns the menu bar that the host frame installs while freeplay is shown
+ * (see {@link #menuBar()}). Toolbar buttons and their menu counterparts are kept enabled or
+ * disabled together from the canvas' edit-state callback.</p>
+ *
+ * <p>Preferences flow in two directions: user edits here go through
+ * {@link #updatePreferences(AppPreferences)}, which applies them and notifies the host;
+ * changes made elsewhere arrive via {@link #applyPreferences(AppPreferences)}, which applies
+ * them without notifying back.</p>
+ */
 public final class FreeplayPanel extends JPanel {
+    private static final float HINT_FONT_SIZE = 11f;
+    private static final int PALETTE_SCROLL_INCREMENT = 16;
+
     private final Circuit circuit = new Circuit();
     private final CircuitCanvas canvas = new CircuitCanvas(circuit);
     private final JLabel statusLabel = new JLabel(" ");
@@ -48,12 +63,21 @@ public final class FreeplayPanel extends JPanel {
     private final Supplier<UserSession> sessionSupplier;
     private final SchematicStore schematicStore = new SchematicStore();
     private final Consumer<AppPreferences> preferencesChanged;
+    private final JMenuBar menuBar;
 
     private AppPreferences preferences;
-    private JMenuBar menuBar;
+
+    // Preference controls; written back from code in syncPreferenceControls().
     private JComboBox<WireStyle> wireStyleCombo;
     private JCheckBoxMenuItem showGridItem;
     private JCheckBoxMenuItem snapToGridItem;
+    /**
+     * True while controls are being updated programmatically, so their action listeners
+     * don't treat the change as a user edit and feed it back into the preferences.
+     */
+    private boolean syncingPreferences;
+
+    // Edit actions exist both as toolbar buttons and as menu items; see updateEditState().
     private JButton undoButton;
     private JButton redoButton;
     private JButton selectAllButton;
@@ -67,16 +91,23 @@ public final class FreeplayPanel extends JPanel {
     private JMenuItem cutMenuItem;
     private JMenuItem pasteMenuItem;
     private JMenuItem deleteMenuItem;
-    private boolean syncingPreferences;
 
+    /** Guest session, preferences loaded from and saved to the default store. */
     public FreeplayPanel(Runnable onBack) {
         this(onBack, UserSession::guest);
     }
 
+    /** Preferences loaded from and saved to the default store. */
     public FreeplayPanel(Runnable onBack, Supplier<UserSession> sessionSupplier) {
         this(onBack, sessionSupplier, loadPreferences(), FreeplayPanel::savePreferences);
     }
 
+    /**
+     * @param onBack             invoked by "Back to Menu"
+     * @param sessionSupplier    current user, queried each time a schematic is saved/loaded
+     * @param preferences        initial preferences
+     * @param preferencesChanged notified whenever the user changes a preference from this panel
+     */
     public FreeplayPanel(Runnable onBack, Supplier<UserSession> sessionSupplier,
                          AppPreferences preferences, Consumer<AppPreferences> preferencesChanged) {
         this.onBack = onBack;
@@ -88,33 +119,30 @@ public final class FreeplayPanel extends JPanel {
 
         menuBar = buildMenuBar();
 
-        GatePalette palette = new GatePalette(canvas);
-        JScrollPane paletteScroll = new JScrollPane(palette);
-        paletteScroll.setBorder(null);
-        paletteScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-        paletteScroll.getViewport().setBackground(palette.getBackground());
-        paletteScroll.getVerticalScrollBar().setUnitIncrement(16);
-
         add(buildToolbar(), BorderLayout.NORTH);
-        add(paletteScroll, BorderLayout.WEST);
+        add(buildPaletteScroll(), BorderLayout.WEST);
         add(canvas, BorderLayout.CENTER);
         add(buildStatusBar(), BorderLayout.SOUTH);
 
         canvas.setStatusSink(statusLabel::setText);
         seedDemo();
         canvas.refreshSimulation();
+        // Registering the listener fires it once, so buttons/menus must already exist here.
         canvas.setEditStateListener(this::updateEditState);
         syncPreferenceControls();
     }
 
+    /** Menu bar for the host frame to install while this panel is visible. */
     public JMenuBar menuBar() {
         return menuBar;
     }
 
+    /** Zooms and pans so every gate is visible. */
     public void fitView() {
         canvas.fitView();
     }
 
+    /** Gives keyboard focus to the board so shortcuts work immediately. */
     public void focusCanvas() {
         canvas.focusCanvas();
     }
@@ -124,7 +152,14 @@ public final class FreeplayPanel extends JPanel {
     private JMenuBar buildMenuBar() {
         int mask = menuShortcutMask();
         JMenuBar bar = new JMenuBar();
+        bar.add(buildFileMenu(mask));
+        bar.add(buildEditMenu(mask));
+        bar.add(buildViewMenu(mask));
+        bar.add(buildHelpMenu());
+        return bar;
+    }
 
+    private JMenu buildFileMenu(int mask) {
         JMenu file = new JMenu("File");
         file.add(menuItem("Back to Menu", KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK, onBack));
         file.addSeparator();
@@ -132,8 +167,10 @@ public final class FreeplayPanel extends JPanel {
         file.add(menuItem("Open Schematics...", KeyEvent.VK_O, mask, this::showSchematics));
         file.addSeparator();
         file.add(menuItem("Exit", KeyEvent.VK_Q, mask, () -> System.exit(0)));
-        bar.add(file);
+        return file;
+    }
 
+    private JMenu buildEditMenu(int mask) {
         JMenu edit = new JMenu("Edit");
         undoMenuItem = menuItem("Undo", KeyEvent.VK_Z, mask, canvas::undo);
         redoMenuItem = menuItem("Redo", KeyEvent.VK_Y, mask, canvas::redo);
@@ -152,8 +189,10 @@ public final class FreeplayPanel extends JPanel {
         edit.add(deleteMenuItem);
         edit.addSeparator();
         edit.add(menuItem("Preferences...", KeyEvent.VK_COMMA, mask, this::showPreferences));
-        bar.add(edit);
+        return edit;
+    }
 
+    private JMenu buildViewMenu(int mask) {
         JMenu view = new JMenu("View");
         view.add(menuItem("Fit View", KeyEvent.VK_0, mask, canvas::fitView));
         view.add(menuItem("Reset View", 0, 0, canvas::resetView));
@@ -164,29 +203,28 @@ public final class FreeplayPanel extends JPanel {
         showGridItem = new JCheckBoxMenuItem("Show Grid", preferences.showGrid());
         showGridItem.addActionListener(e -> {
             if (!syncingPreferences) {
-                updatePreferences(new AppPreferences(
-                        preferences.wireStyle(), showGridItem.isSelected(), preferences.snapToGrid(), preferences.uiScalePercent()));
+                updatePreferences(preferences.wireStyle(), showGridItem.isSelected(), preferences.snapToGrid());
             }
         });
         snapToGridItem = new JCheckBoxMenuItem("Snap to Grid", preferences.snapToGrid());
         snapToGridItem.addActionListener(e -> {
             if (!syncingPreferences) {
-                updatePreferences(new AppPreferences(
-                        preferences.wireStyle(), preferences.showGrid(), snapToGridItem.isSelected(), preferences.uiScalePercent()));
+                updatePreferences(preferences.wireStyle(), preferences.showGrid(), snapToGridItem.isSelected());
             }
         });
         view.add(showGridItem);
         view.add(snapToGridItem);
-        bar.add(view);
+        return view;
+    }
 
+    private JMenu buildHelpMenu() {
         JMenu help = new JMenu("Help");
         help.add(menuItem("Controls & Shortcuts", 0, 0, this::showShortcuts));
         help.add(menuItem("About Logictory", 0, 0, this::showAbout));
-        bar.add(help);
-
-        return bar;
+        return help;
     }
 
+    /** Menu item running {@code action}; a {@code keyCode} of 0 means no accelerator. */
     private static JMenuItem menuItem(String text, int keyCode, int modifiers, Runnable action) {
         JMenuItem item = new JMenuItem(text);
         if (keyCode != 0) {
@@ -196,6 +234,7 @@ public final class FreeplayPanel extends JPanel {
         return item;
     }
 
+    /** Platform shortcut modifier (Cmd on macOS, Ctrl elsewhere); Ctrl when headless. */
     private static int menuShortcutMask() {
         try {
             return Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
@@ -211,13 +250,18 @@ public final class FreeplayPanel extends JPanel {
         new PreferencesDialog(owner, preferences, this::updatePreferences).setVisible(true);
     }
 
+    /** Applies a user-initiated change, keeping the current UI scale. */
+    private void updatePreferences(WireStyle wireStyle, boolean showGrid, boolean snapToGrid) {
+        updatePreferences(new AppPreferences(wireStyle, showGrid, snapToGrid, preferences.uiScalePercent()));
+    }
+
+    /** Applies a user-initiated change and notifies the host so it can persist it. */
     private void updatePreferences(AppPreferences next) {
-        preferences = next;
-        canvas.applyPreferences(preferences);
-        syncPreferenceControls();
+        applyPreferences(next);
         preferencesChanged.accept(next);
     }
 
+    /** Applies preferences changed elsewhere in the app; does not notify the host back. */
     public void applyPreferences(AppPreferences next) {
         preferences = next;
         canvas.applyPreferences(next);
@@ -236,6 +280,7 @@ public final class FreeplayPanel extends JPanel {
         }
     }
 
+    /** Pushes the current preferences into the toolbar combo and View menu check boxes. */
     private void syncPreferenceControls() {
         if (wireStyleCombo == null) {
             return;
@@ -256,12 +301,17 @@ public final class FreeplayPanel extends JPanel {
 
     // ---------------------------------------------------------------- schematics
 
+    /**
+     * Asks for a name and saves the selection (or the whole board) as a schematic.
+     * The snapshot is taken on the EDT before the prompt; the store write (which may hit the
+     * database) runs on a {@link SwingWorker}, and the result is reported back on the EDT.
+     */
     private void saveSchematic() {
         CircuitState state = canvas.schematicState();
         String name = JOptionPane.showInputDialog(this,
                 "Name this schematic:", "Save Schematic", JOptionPane.QUESTION_MESSAGE);
         if (name == null) {
-            return;
+            return; // cancelled
         }
         UserSession session = sessionSupplier.get();
         String cleanName = name.trim();
@@ -298,6 +348,11 @@ public final class FreeplayPanel extends JPanel {
         showSchematics(SchematicsDialog.SAVED_TAB);
     }
 
+    /**
+     * Opens the (modal) schematics browser.
+     *
+     * @param initialTab {@link SchematicsDialog#SAVED_TAB} or {@link SchematicsDialog#ONLINE_TAB}
+     */
     public void showSchematics(int initialTab) {
         Window owner = SwingUtilities.getWindowAncestor(this);
         new SchematicsDialog(owner, canvas, sessionSupplier, schematicStore, initialTab).setVisible(true);
@@ -334,32 +389,52 @@ public final class FreeplayPanel extends JPanel {
         JOptionPane.showMessageDialog(this, message, title, JOptionPane.ERROR_MESSAGE);
     }
 
-    // ---------------------------------------------------------------- toolbar
+    // ---------------------------------------------------------------- layout
 
+    private JScrollPane buildPaletteScroll() {
+        GatePalette palette = new GatePalette(canvas);
+        JScrollPane paletteScroll = new JScrollPane(palette);
+        paletteScroll.setBorder(null);
+        paletteScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        paletteScroll.getViewport().setBackground(palette.getBackground());
+        paletteScroll.getVerticalScrollBar().setUnitIncrement(PALETTE_SCROLL_INCREMENT);
+        return paletteScroll;
+    }
+
+    /** Two rows: title/hint/board actions on top, edit buttons below. */
     private JComponent buildToolbar() {
         JPanel bar = new JPanel(new BorderLayout(0, 6));
         bar.setBorder(new EmptyBorder(8, 12, 8, 12));
+        bar.add(buildToolbarTopRow(), BorderLayout.NORTH);
+        bar.add(buildToolbarEditRow(), BorderLayout.SOUTH);
+        return bar;
+    }
 
+    private JPanel buildToolbarTopRow() {
         JPanel top = new JPanel(new BorderLayout(12, 0));
+
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         JLabel title = new JLabel("FREEPLAY SANDBOX");
         title.setFont(title.getFont().deriveFont(Font.BOLD, 15f));
         left.add(title);
 
-        JLabel hint = new JLabel("Drag gates from the palette  •  click INPUT to toggle  •  drag output → input to wire  •  drag empty space to select");
-        hint.setForeground(GatePainter.TEXT_DIM);
-        hint.setFont(hint.getFont().deriveFont(Font.PLAIN, 11f));
+        JLabel hint = dimLabel("Drag gates from the palette  •  click INPUT to toggle  •  drag output → input to wire  •  drag empty space to select",
+                Font.PLAIN, HINT_FONT_SIZE);
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        JButton schematics = new JButton("Schematics");
-        schematics.setToolTipText("Browse saved and online schematics");
-        schematics.setFocusable(false);
-        schematics.addActionListener(e -> showSchematics());
-        right.add(schematics);
+        right.add(toolbarButton("Schematics", "Browse saved and online schematics", this::showSchematics));
+        right.add(dimLabel("Wire:", Font.PLAIN, 12f));
+        right.add(buildWireStyleCombo());
+        right.add(toolbarButton("Fit View", null, canvas::fitView));
+        right.add(toolbarButton("Clear Board", null, this::confirmClearBoard));
 
-        JLabel wireLabel = new JLabel("Wire:");
-        wireLabel.setForeground(GatePainter.TEXT_DIM);
-        wireLabel.setFont(wireLabel.getFont().deriveFont(Font.PLAIN, 12f));
+        top.add(left, BorderLayout.WEST);
+        top.add(hint, BorderLayout.CENTER);
+        top.add(right, BorderLayout.EAST);
+        return top;
+    }
+
+    private JComboBox<WireStyle> buildWireStyleCombo() {
         wireStyleCombo = new JComboBox<>(WireStyle.values());
         wireStyleCombo.setSelectedItem(preferences.wireStyle());
         wireStyleCombo.addActionListener(e -> {
@@ -368,46 +443,31 @@ public final class FreeplayPanel extends JPanel {
             }
             WireStyle style = (WireStyle) wireStyleCombo.getSelectedItem();
             if (style != null && style != preferences.wireStyle()) {
-                updatePreferences(new AppPreferences(
-                        style, preferences.showGrid(), preferences.snapToGrid(), preferences.uiScalePercent()));
+                updatePreferences(style, preferences.showGrid(), preferences.snapToGrid());
             }
         });
-        right.add(wireLabel);
-        right.add(wireStyleCombo);
+        return wireStyleCombo;
+    }
 
-        JButton fitView = new JButton("Fit View");
-        fitView.setFocusable(false);
-        fitView.addActionListener(e -> canvas.fitView());
-        right.add(fitView);
+    private void confirmClearBoard() {
+        int answer = JOptionPane.showConfirmDialog(this, "Remove all gates and wires?",
+                "Clear Board", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (answer == JOptionPane.OK_OPTION) {
+            canvas.clearBoard();
+        }
+    }
 
-        JButton clear = new JButton("Clear Board");
-        clear.setFocusable(false);
-        clear.addActionListener(e -> {
-            int answer = JOptionPane.showConfirmDialog(this, "Remove all gates and wires?",
-                    "Clear Board", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
-            if (answer == JOptionPane.OK_OPTION) {
-                canvas.clearBoard();
-            }
-        });
-        right.add(clear);
-
-        top.add(left, BorderLayout.WEST);
-        top.add(hint, BorderLayout.CENTER);
-        top.add(right, BorderLayout.EAST);
-
+    private JPanel buildToolbarEditRow() {
         JPanel edit = new JPanel(new BorderLayout(12, 0));
-        JPanel editButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        JLabel editLabel = new JLabel("EDIT");
-        editLabel.setForeground(GatePainter.TEXT_DIM);
-        editLabel.setFont(editLabel.getFont().deriveFont(Font.BOLD, 11f));
-        editButtons.add(editLabel);
 
-        undoButton = editButton("Undo", "Undo last change (Ctrl+Z)", canvas::undo);
-        redoButton = editButton("Redo", "Redo last change (Ctrl+Y or Ctrl+Shift+Z)", canvas::redo);
-        selectAllButton = editButton("Select All", "Select every gate and wire (Ctrl+A)", canvas::selectAll);
-        copyButton = editButton("Copy", "Copy selected gates (Ctrl+C)", canvas::copySelection);
-        cutButton = editButton("Cut", "Cut selected gates (Ctrl+X)", canvas::cutSelection);
-        pasteButton = editButton("Paste", "Paste copied gates (Ctrl+V)", canvas::pasteClipboard);
+        JPanel editButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        editButtons.add(dimLabel("EDIT", Font.BOLD, HINT_FONT_SIZE));
+        undoButton = toolbarButton("Undo", "Undo last change (Ctrl+Z)", canvas::undo);
+        redoButton = toolbarButton("Redo", "Redo last change (Ctrl+Y or Ctrl+Shift+Z)", canvas::redo);
+        selectAllButton = toolbarButton("Select All", "Select every gate and wire (Ctrl+A)", canvas::selectAll);
+        copyButton = toolbarButton("Copy", "Copy selected gates (Ctrl+C)", canvas::copySelection);
+        cutButton = toolbarButton("Cut", "Cut selected gates (Ctrl+X)", canvas::cutSelection);
+        pasteButton = toolbarButton("Paste", "Paste copied gates (Ctrl+V)", canvas::pasteClipboard);
         editButtons.add(undoButton);
         editButtons.add(redoButton);
         editButtons.add(selectAllButton);
@@ -415,26 +475,38 @@ public final class FreeplayPanel extends JPanel {
         editButtons.add(cutButton);
         editButtons.add(pasteButton);
 
-        JLabel shortcuts = new JLabel("Ctrl+Z/Y undo  •  Ctrl+C/X/V copy  •  Ctrl+A select");
-        shortcuts.setForeground(GatePainter.TEXT_DIM);
-        shortcuts.setFont(shortcuts.getFont().deriveFont(Font.PLAIN, 11f));
+        JLabel shortcuts = dimLabel("Ctrl+Z/Y undo  •  Ctrl+C/X/V copy  •  Ctrl+A select",
+                Font.PLAIN, HINT_FONT_SIZE);
 
         edit.add(editButtons, BorderLayout.WEST);
         edit.add(shortcuts, BorderLayout.EAST);
-
-        bar.add(top, BorderLayout.NORTH);
-        bar.add(edit, BorderLayout.SOUTH);
-        return bar;
+        return edit;
     }
 
-    private static JButton editButton(String text, String tooltip, Runnable action) {
+    /**
+     * Non-focusable button (so clicking it leaves keyboard focus on the board).
+     *
+     * @param tooltip tooltip text, or {@code null} for none
+     */
+    private static JButton toolbarButton(String text, String tooltip, Runnable action) {
         JButton button = new JButton(text);
-        button.setToolTipText(tooltip);
+        if (tooltip != null) {
+            button.setToolTipText(tooltip);
+        }
         button.setFocusable(false);
         button.addActionListener(e -> action.run());
         return button;
     }
 
+    /** Label in the secondary text colour with the given font style and size. */
+    private static JLabel dimLabel(String text, int fontStyle, float fontSize) {
+        JLabel label = new JLabel(text);
+        label.setForeground(GatePainter.TEXT_DIM);
+        label.setFont(label.getFont().deriveFont(fontStyle, fontSize));
+        return label;
+    }
+
+    /** Enables/disables toolbar buttons and menu items to match what the canvas can do now. */
     private void updateEditState() {
         boolean canUndo = canvas.canUndo();
         boolean canRedo = canvas.canRedo();
@@ -469,16 +541,15 @@ public final class FreeplayPanel extends JPanel {
         statusLabel.setForeground(GatePainter.TEXT_DIM);
         statusLabel.setFont(statusLabel.getFont().deriveFont(Font.PLAIN, 12f));
 
-        JLabel keys = new JLabel("Delete = remove  •  drag empty space = select  •  wheel = zoom  •  hold space + drag = pan");
-        keys.setForeground(GatePainter.TEXT_DIM);
-        keys.setFont(keys.getFont().deriveFont(Font.PLAIN, 11f));
+        JLabel keys = dimLabel("Delete = remove  •  drag empty space = select  •  wheel = zoom  •  hold space + drag = pan",
+                Font.PLAIN, HINT_FONT_SIZE);
 
         bar.add(statusLabel, BorderLayout.WEST);
         bar.add(keys, BorderLayout.EAST);
         return bar;
     }
 
-    /** Half-adder example so the board is not empty on first open. */
+    /** Half-adder example (sum = A XOR B, carry = A AND B) so the board is not empty on first open. */
     private void seedDemo() {
         Gate a = circuit.addGate(GateType.INPUT, 80, 100);
         Gate b = circuit.addGate(GateType.INPUT, 80, 240);

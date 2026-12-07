@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/** Grading of player circuits against level goal tables by {@link LevelChecker}. */
 class LevelCheckerTest {
 
     @Test
@@ -30,6 +31,7 @@ class LevelCheckerTest {
 
     @Test
     void rejectsACircuitThatFailsAGoalRow() {
+        // Unwired output stays 0, so the first failing row is A=1 (mask 1, shown as "Row 2").
         Circuit circuit = new Circuit();
         Gate input = circuit.addGate(GateType.INPUT, 0, 0);
         Gate output = circuit.addGate(GateType.OUTPUT, 200, 0);

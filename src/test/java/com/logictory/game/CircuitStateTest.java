@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/** Snapshot and restore of a {@link Circuit} through {@link CircuitState}. */
 class CircuitStateTest {
 
     @Test
@@ -41,6 +42,7 @@ class CircuitStateTest {
 
     @Test
     void restoreResetsTheNextGateId() {
+        // clear() resets the id counter to 1; restore must bring back the snapshot's counter.
         Circuit circuit = new Circuit();
         circuit.addGate(GateType.INPUT, 0, 0);
         circuit.addGate(GateType.OUTPUT, 200, 0);

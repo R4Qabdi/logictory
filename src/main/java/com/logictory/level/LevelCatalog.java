@@ -12,32 +12,43 @@ import java.util.Map;
  * defined by its goal expressions; the truth table is generated once at startup.
  */
 public final class LevelCatalog {
+    /** Number of levels in every category; level numbers run from 1 to this value. */
+    private static final int LEVELS_PER_CATEGORY = 30;
+
     private static final Map<LevelCategory, List<Level>> LEVELS = buildLevels();
 
     private LevelCatalog() {
     }
 
+    /** All levels of one category, ordered by level number. */
     public static List<Level> levels(LevelCategory category) {
         return LEVELS.get(category);
     }
 
+    /** Every level of every category, in category order then level order. */
     public static List<Level> all() {
-        List<Level> all = new ArrayList<>(90);
+        List<Level> all = new ArrayList<>(LEVELS_PER_CATEGORY * LevelCategory.values().length);
         for (LevelCategory category : LevelCategory.values()) {
             all.addAll(LEVELS.get(category));
         }
         return List.copyOf(all);
     }
 
+    /**
+     * Looks up a level by its 1-based number.
+     *
+     * @throws IllegalArgumentException if {@code number} is outside 1..30
+     */
     public static Level level(LevelCategory category, int number) {
-        if (number < 1 || number > 30) {
+        if (number < 1 || number > LEVELS_PER_CATEGORY) {
             throw new IllegalArgumentException("Level number out of range: " + number);
         }
         return LEVELS.get(category).get(number - 1);
     }
 
+    /** The following level in the same category, or {@code null} after the last one. */
     public static Level next(Level level) {
-        if (level.number() >= 30) {
+        if (level.number() >= LEVELS_PER_CATEGORY) {
             return null;
         }
         return level(level.category(), level.number() + 1);
@@ -45,12 +56,21 @@ public final class LevelCatalog {
 
     private static Map<LevelCategory, List<Level>> buildLevels() {
         Map<LevelCategory, List<Level>> map = new EnumMap<>(LevelCategory.class);
-        map.put(LevelCategory.BASIC, build(LevelCategory.BASIC, basicSpecs()));
-        map.put(LevelCategory.COMBINATION, build(LevelCategory.COMBINATION, combinationSpecs()));
-        map.put(LevelCategory.CHALLENGES, build(LevelCategory.CHALLENGES, challengeSpecs()));
+        for (LevelCategory category : LevelCategory.values()) {
+            map.put(category, build(category, specs(category)));
+        }
         return map;
     }
 
+    private static List<Spec> specs(LevelCategory category) {
+        return switch (category) {
+            case BASIC -> basicSpecs();
+            case COMBINATION -> combinationSpecs();
+            case CHALLENGES -> challengeSpecs();
+        };
+    }
+
+    /** Turns specs into levels numbered from 1 in list order. */
     private static List<Level> build(LevelCategory category, List<Spec> specs) {
         List<Level> levels = new ArrayList<>(specs.size());
         for (int i = 0; i < specs.size(); i++) {
@@ -59,29 +79,41 @@ public final class LevelCatalog {
         return List.copyOf(levels);
     }
 
+    /** Builds a level by evaluating the spec's expressions for every input combination. */
     private static Level toLevel(LevelCategory category, int number, Spec spec) {
-        int inputCount = spec.inputs().size();
-        int outputCount = spec.outputs().size();
-        if (spec.expressions().size() != outputCount) {
+        if (spec.expressions().size() != spec.outputs().size()) {
             throw new IllegalStateException("Level " + number + " has mismatched outputs.");
         }
-        int[] outputs = new int[1 << inputCount];
+        int[] outputs = new int[1 << spec.inputs().size()];
         for (int mask = 0; mask < outputs.length; mask++) {
-            Map<Character, Boolean> values = new HashMap<>();
-            for (int input = 0; input < inputCount; input++) {
-                boolean value = ((mask >> (inputCount - 1 - input)) & 1) != 0;
-                values.put(spec.inputs().get(input).charAt(0), value);
-            }
-            int packed = 0;
-            for (int output = 0; output < outputCount; output++) {
-                if (BooleanExpression.evaluate(spec.expressions().get(output), values)) {
-                    packed |= 1 << output;
-                }
-            }
-            outputs[mask] = packed;
+            outputs[mask] = packedOutputs(spec, variableValues(spec, mask));
         }
         return new Level(category, number, spec.name(), description(category),
                 spec.inputs(), spec.outputs(), outputs);
+    }
+
+    /**
+     * Assigns each input variable its value in the given table row. Variables are
+     * named by the first character of their input label (e.g. {@code A}, {@code S}).
+     */
+    private static Map<Character, Boolean> variableValues(Spec spec, int mask) {
+        int inputCount = spec.inputs().size();
+        Map<Character, Boolean> values = new HashMap<>();
+        for (int input = 0; input < inputCount; input++) {
+            values.put(spec.inputs().get(input).charAt(0), Level.isInputOn(mask, input, inputCount));
+        }
+        return values;
+    }
+
+    /** Evaluates every output expression and packs the results, first output in bit 0. */
+    private static int packedOutputs(Spec spec, Map<Character, Boolean> values) {
+        int packed = 0;
+        for (int output = 0; output < spec.expressions().size(); output++) {
+            if (BooleanExpression.evaluate(spec.expressions().get(output), values)) {
+                packed |= 1 << output;
+            }
+        }
+        return packed;
     }
 
     private static String description(LevelCategory category) {
@@ -92,6 +124,13 @@ public final class LevelCatalog {
         };
     }
 
+    /**
+     * Shorthand for declaring a level.
+     *
+     * @param inputs      comma-separated input labels
+     * @param outputs     comma-separated output labels
+     * @param expressions one {@link BooleanExpression} per output, in the same order
+     */
     private static Spec spec(String name, String inputs, String outputs, String... expressions) {
         return new Spec(name, split(inputs), split(outputs), List.of(expressions));
     }
@@ -102,6 +141,9 @@ public final class LevelCatalog {
                 .filter(part -> !part.isEmpty())
                 .toList();
     }
+
+    // Level definitions. Order matters: a spec's position becomes its level number and
+    // therefore its saved-progress key, so reordering would scramble players' progress.
 
     private static List<Spec> basicSpecs() {
         return List.of(
@@ -250,6 +292,7 @@ public final class LevelCatalog {
         );
     }
 
+    /** Source definition of a level before its truth table is generated. */
     private record Spec(String name, List<String> inputs, List<String> outputs,
                         List<String> expressions) {
     }

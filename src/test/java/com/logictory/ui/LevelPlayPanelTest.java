@@ -1,5 +1,6 @@
 package com.logictory.ui;
 
+import com.logictory.auth.UserSession;
 import com.logictory.level.LevelCatalog;
 import com.logictory.level.LevelCategory;
 import com.logictory.level.ProgressStore;
@@ -8,19 +9,17 @@ import com.logictory.ui.freeplay.WireStyle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
-import java.awt.Component;
-import java.awt.Container;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
 
+import static com.logictory.ui.SwingTestSupport.button;
+import static com.logictory.ui.SwingTestSupport.find;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/** Tests for {@link LevelPlayPanel}, built and inspected on the EDT. */
 class LevelPlayPanelTest {
 
     @TempDir
@@ -29,11 +28,11 @@ class LevelPlayPanelTest {
     @Test
     void openingALevelShowsItsGoalTableAndActions() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            LevelPlayPanel panel = new LevelPlayPanel(() -> { },
-                    new ProgressStore(tempDir.resolve("progress.properties")), () -> { });
+            LevelPlayPanel panel = newPanel();
 
             panel.open(LevelCatalog.level(LevelCategory.BASIC, 1));
 
+            // BASIC 1 has one input and one output: a 2-cell header row plus two 2-cell data rows.
             JComponent goal = find(panel, JComponent.class, "goal-table-grid");
             assertEquals(6, goal.getComponentCount());
             assertTrue(button(panel, "level-test").isEnabled());
@@ -44,8 +43,7 @@ class LevelPlayPanelTest {
     @Test
     void levelPlayExposesPreferencesSchematicsAndPasteActions() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            LevelPlayPanel panel = new LevelPlayPanel(() -> { },
-                    new ProgressStore(tempDir.resolve("progress.properties")), () -> { });
+            LevelPlayPanel panel = newPanel();
 
             panel.open(LevelCatalog.level(LevelCategory.BASIC, 1));
 
@@ -61,9 +59,10 @@ class LevelPlayPanelTest {
             final AppPreferences[] received = new AppPreferences[1];
             LevelPlayPanel panel = new LevelPlayPanel(() -> { },
                     new ProgressStore(tempDir.resolve("progress.properties")), () -> { },
-                    com.logictory.auth.UserSession::guest,
+                    UserSession::guest,
                     AppPreferences.defaults(), next -> received[0] = next);
 
+            // Applying externally pushed preferences must succeed without opening any dialog.
             AppPreferences next = new AppPreferences(WireStyle.BEZIER, false, false);
             panel.applyPreferences(next);
 
@@ -73,38 +72,8 @@ class LevelPlayPanelTest {
         });
     }
 
-    private static JButton button(Container container, String name) {
-        for (JButton button : components(container, JButton.class)) {
-            if (name.equals(button.getName())) {
-                return button;
-            }
-        }
-        throw new IllegalStateException("Missing button: " + name);
-    }
-
-    private static <T extends Component> T find(Container container, Class<T> type, String name) {
-        for (T component : components(container, type)) {
-            if (name.equals(component.getName())) {
-                return component;
-            }
-        }
-        throw new IllegalStateException("Missing component: " + name);
-    }
-
-    private static <T extends Component> List<T> components(Container container, Class<T> type) {
-        List<T> found = new ArrayList<>();
-        collect(container, type, found);
-        return found;
-    }
-
-    private static <T extends Component> void collect(Container container, Class<T> type, List<T> found) {
-        for (Component component : container.getComponents()) {
-            if (type.isInstance(component)) {
-                found.add(type.cast(component));
-            }
-            if (component instanceof Container child) {
-                collect(child, type, found);
-            }
-        }
+    private LevelPlayPanel newPanel() {
+        return new LevelPlayPanel(() -> { },
+                new ProgressStore(tempDir.resolve("progress.properties")), () -> { });
     }
 }

@@ -18,6 +18,7 @@ import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.Window;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
@@ -25,32 +26,50 @@ import java.util.function.Consumer;
  * closing the dialog never loses an edit.
  */
 public final class PreferencesDialog extends JDialog {
+    /** A selectable UI scale and the label shown for it in the combo box. */
+    private record ScaleOption(int percent, String label) {
+    }
+
+    /** Available UI scales, in combo-box order. */
+    private static final List<ScaleOption> SCALE_OPTIONS = List.of(
+            new ScaleOption(75, "75% — Compact"),
+            new ScaleOption(100, "100% — Default"),
+            new ScaleOption(125, "125% — Large"),
+            new ScaleOption(150, "150% — Larger"),
+            new ScaleOption(200, "200% — Maximum"));
+    /** Index of the 100% option; used when a stored scale doesn't match any option. */
+    private static final int DEFAULT_SCALE_INDEX = 1;
+
     private final Consumer<AppPreferences> onChange;
     private final JComboBox<WireStyle> wireStyle = new JComboBox<>(WireStyle.values());
     private final JCheckBox showGrid = new JCheckBox("Show grid");
     private final JCheckBox snapToGrid = new JCheckBox("Snap gates to grid");
-    private final JComboBox<String> uiScale = new JComboBox<>(new String[]{
-            "75% — Compact", "100% — Default", "125% — Large", "150% — Larger", "200% — Maximum"
-    });
+    private final JComboBox<String> uiScale = new JComboBox<>(
+            SCALE_OPTIONS.stream().map(ScaleOption::label).toArray(String[]::new));
+    /** Set while controls are changed programmatically, to suppress per-control change events. */
     private boolean updating;
 
+    /**
+     * Creates the (application-modal) dialog showing {@code current}.
+     *
+     * @param onChange receives a complete new {@link AppPreferences} after every edit
+     */
     public PreferencesDialog(Window owner, AppPreferences current, Consumer<AppPreferences> onChange) {
         super(owner, "Preferences", ModalityType.APPLICATION_MODAL);
         this.onChange = onChange;
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setResizable(false);
 
-        wireStyle.setSelectedItem(current.wireStyle());
-        showGrid.setSelected(current.showGrid());
-        snapToGrid.setSelected(current.snapToGrid());
-        uiScale.setSelectedIndex(scaleIndex(current.uiScalePercent()));
-
+        // Populate the controls before wiring listeners so the initial values
+        // don't fire spurious change notifications.
+        showValues(current);
         wireStyle.addActionListener(e -> notifyChange());
         showGrid.addActionListener(e -> notifyChange());
         snapToGrid.addActionListener(e -> notifyChange());
         uiScale.addActionListener(e -> notifyChange());
 
         setContentPane(buildContent());
+        // Pack once to establish baseline sizes, scale, then pack to fit the scaled result.
         pack();
         UiScale.apply(this, current.uiScalePercent());
         pack();
@@ -64,7 +83,13 @@ public final class PreferencesDialog extends JDialog {
         JLabel title = new JLabel("Board Preferences");
         title.setFont(title.getFont().deriveFont(Font.BOLD, 17f));
         root.add(title, BorderLayout.NORTH);
+        root.add(buildForm(), BorderLayout.CENTER);
+        root.add(buildButtons(), BorderLayout.SOUTH);
+        return root;
+    }
 
+    /** Two-column form of labeled controls. */
+    private JPanel buildForm() {
         JPanel form = new JPanel(new GridBagLayout());
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(6, 4, 6, 8);
@@ -77,6 +102,7 @@ public final class PreferencesDialog extends JDialog {
         gbc.gridx = 1;
         form.add(wireStyle, gbc);
 
+        // Checkboxes span both columns.
         gbc.gridx = 0;
         gbc.gridy = 1;
         gbc.gridwidth = 2;
@@ -85,6 +111,10 @@ public final class PreferencesDialog extends JDialog {
         gbc.gridy = 2;
         form.add(snapToGrid, gbc);
 
+        // NOTE: gridwidth is still 2 for the rows below, so the "UI scale:" label
+        // spans columns 0-1 while the combo (and the note under it) start in
+        // column 1 and also span two cells. This is the existing layout and is
+        // kept unchanged to preserve the dialog's appearance.
         gbc.gridy = 3;
         form.add(new JLabel("UI scale:"), gbc);
         gbc.gridx = 1;
@@ -95,35 +125,43 @@ public final class PreferencesDialog extends JDialog {
         note.setForeground(GatePainter.TEXT_DIM);
         note.setFont(note.getFont().deriveFont(Font.PLAIN, 11f));
         form.add(note, gbc);
+        return form;
+    }
 
-        root.add(form, BorderLayout.CENTER);
-
-        JPanel buttons = new JPanel(new BorderLayout());
+    /** "Reset to Defaults" on the left, "Close" (the default button) on the right. */
+    private JPanel buildButtons() {
         JButton reset = new JButton("Reset to Defaults");
         reset.addActionListener(e -> resetDefaults());
         JButton close = new JButton("Close");
         close.addActionListener(e -> dispose());
+
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         right.add(close);
+        JPanel buttons = new JPanel(new BorderLayout());
         buttons.add(reset, BorderLayout.WEST);
         buttons.add(right, BorderLayout.EAST);
-        root.add(buttons, BorderLayout.SOUTH);
 
         getRootPane().setDefaultButton(close);
-        return root;
+        return buttons;
     }
 
+    /** Sets every control to the given preferences without notifying listeners of the field changes. */
+    private void showValues(AppPreferences values) {
+        wireStyle.setSelectedItem(values.wireStyle());
+        showGrid.setSelected(values.showGrid());
+        snapToGrid.setSelected(values.snapToGrid());
+        uiScale.setSelectedIndex(scaleIndex(values.uiScalePercent()));
+    }
+
+    /** Restores defaults in the controls and reports them as a single change. */
     private void resetDefaults() {
-        AppPreferences defaults = AppPreferences.defaults();
         updating = true;
-        wireStyle.setSelectedItem(defaults.wireStyle());
-        showGrid.setSelected(defaults.showGrid());
-        snapToGrid.setSelected(defaults.snapToGrid());
-        uiScale.setSelectedIndex(scaleIndex(defaults.uiScalePercent()));
+        showValues(AppPreferences.defaults());
         updating = false;
         notifyChange();
     }
 
+    /** Builds preferences from the current control values and forwards them to {@link #onChange}. */
     private void notifyChange() {
         if (updating) {
             return;
@@ -135,24 +173,20 @@ public final class PreferencesDialog extends JDialog {
                 scalePercent(uiScale.getSelectedIndex())));
     }
 
-    private int scaleIndex(int percent) {
-        switch (percent) {
-            case 75: return 0;
-            case 100: return 1;
-            case 125: return 2;
-            case 150: return 3;
-            case 200: return 4;
-            default: return 1;
+    /** Maps a scale percentage to its combo-box index, falling back to 100%. */
+    private static int scaleIndex(int percent) {
+        for (int index = 0; index < SCALE_OPTIONS.size(); index++) {
+            if (SCALE_OPTIONS.get(index).percent() == percent) {
+                return index;
+            }
         }
+        return DEFAULT_SCALE_INDEX;
     }
 
-    private int scalePercent(int index) {
-        return switch (index) {
-            case 0 -> 75;
-            case 2 -> 125;
-            case 3 -> 150;
-            case 4 -> 200;
-            default -> 100;
-        };
+    /** Maps a combo-box index to its scale percentage, falling back to 100% (e.g. for no selection). */
+    private static int scalePercent(int index) {
+        return index >= 0 && index < SCALE_OPTIONS.size()
+                ? SCALE_OPTIONS.get(index).percent()
+                : SCALE_OPTIONS.get(DEFAULT_SCALE_INDEX).percent();
     }
 }

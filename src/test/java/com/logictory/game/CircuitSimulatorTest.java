@@ -7,9 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Truth tables for every gate type, plus the wiring rules of {@link Circuit} and
+ * feedback handling in {@link CircuitSimulator}.
+ */
 class CircuitSimulatorTest {
 
-    /** Two input gates feeding one gate under test. */
+    /** Two input gates feeding one gate under test (only A is wired for one-input gates). */
     private static final class Bench {
         final Circuit circuit = new Circuit();
         final Gate a = circuit.addGate(GateType.INPUT, 0, 0);
@@ -24,92 +28,74 @@ class CircuitSimulatorTest {
             }
         }
 
-        void apply(boolean av, boolean bv) {
+        /** Sets both inputs, simulates and returns the output of the gate under test. */
+        boolean outputFor(boolean av, boolean bv) {
             a.setOutput(av);
             b.setOutput(bv);
             CircuitSimulator.simulate(circuit);
+            return gate.output();
         }
     }
 
     @Test
     void andMatchesTruthTable() {
         Bench bench = new Bench(GateType.AND);
-        bench.apply(false, false);
-        assertFalse(bench.gate.output());
-        bench.apply(false, true);
-        assertFalse(bench.gate.output());
-        bench.apply(true, false);
-        assertFalse(bench.gate.output());
-        bench.apply(true, true);
-        assertTrue(bench.gate.output());
+        assertFalse(bench.outputFor(false, false));
+        assertFalse(bench.outputFor(false, true));
+        assertFalse(bench.outputFor(true, false));
+        assertTrue(bench.outputFor(true, true));
     }
 
     @Test
     void orMatchesTruthTable() {
         Bench bench = new Bench(GateType.OR);
-        bench.apply(false, false);
-        assertFalse(bench.gate.output());
-        bench.apply(false, true);
-        assertTrue(bench.gate.output());
-        bench.apply(true, false);
-        assertTrue(bench.gate.output());
-        bench.apply(true, true);
-        assertTrue(bench.gate.output());
+        assertFalse(bench.outputFor(false, false));
+        assertTrue(bench.outputFor(false, true));
+        assertTrue(bench.outputFor(true, false));
+        assertTrue(bench.outputFor(true, true));
     }
 
     @Test
     void xorMatchesTruthTable() {
         Bench bench = new Bench(GateType.XOR);
-        bench.apply(false, false);
-        assertFalse(bench.gate.output());
-        bench.apply(false, true);
-        assertTrue(bench.gate.output());
-        bench.apply(true, false);
-        assertTrue(bench.gate.output());
-        bench.apply(true, true);
-        assertFalse(bench.gate.output());
+        assertFalse(bench.outputFor(false, false));
+        assertTrue(bench.outputFor(false, true));
+        assertTrue(bench.outputFor(true, false));
+        assertFalse(bench.outputFor(true, true));
     }
 
     @Test
     void nandMatchesTruthTable() {
         Bench bench = new Bench(GateType.NAND);
-        bench.apply(false, false);
-        assertTrue(bench.gate.output());
-        bench.apply(true, true);
-        assertFalse(bench.gate.output());
+        assertTrue(bench.outputFor(false, false));
+        assertFalse(bench.outputFor(true, true));
     }
 
     @Test
     void norMatchesTruthTable() {
         Bench bench = new Bench(GateType.NOR);
-        bench.apply(false, false);
-        assertTrue(bench.gate.output());
-        bench.apply(true, false);
-        assertFalse(bench.gate.output());
+        assertTrue(bench.outputFor(false, false));
+        assertFalse(bench.outputFor(true, false));
     }
 
     @Test
     void xnorMatchesTruthTable() {
         Bench bench = new Bench(GateType.XNOR);
-        bench.apply(false, false);
-        assertTrue(bench.gate.output());
-        bench.apply(false, true);
-        assertFalse(bench.gate.output());
-        bench.apply(true, true);
-        assertTrue(bench.gate.output());
+        assertTrue(bench.outputFor(false, false));
+        assertFalse(bench.outputFor(false, true));
+        assertTrue(bench.outputFor(true, true));
     }
 
     @Test
     void notInvertsItsInput() {
         Bench bench = new Bench(GateType.NOT);
-        bench.apply(false, false);
-        assertTrue(bench.gate.output());
-        bench.apply(true, false);
-        assertFalse(bench.gate.output());
+        assertTrue(bench.outputFor(false, false));
+        assertFalse(bench.outputFor(true, false));
     }
 
     @Test
     void unconnectedInputDefaultsToFalse() {
+        // Only port 0 of the AND is wired, so A=1 alone must not switch it on.
         Circuit circuit = new Circuit();
         Gate a = circuit.addGate(GateType.INPUT, 0, 0);
         Gate and = circuit.addGate(GateType.AND, 200, 0);
@@ -152,6 +138,7 @@ class CircuitSimulatorTest {
 
     @Test
     void connectingAgainReplacesExistingWire() {
+        // The output must follow B (the newer wire), not A.
         Circuit circuit = new Circuit();
         Gate a = circuit.addGate(GateType.INPUT, 0, 0);
         Gate b = circuit.addGate(GateType.INPUT, 0, 100);

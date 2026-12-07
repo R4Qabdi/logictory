@@ -1,5 +1,10 @@
 package com.logictory.game;
 
+/**
+ * The kinds of gate available on the board, with their port counts and labels.
+ * {@link #INPUT} is a user-toggled source and {@link #OUTPUT} a sink that displays
+ * the value it receives; the rest are standard logic gates.
+ */
 public enum GateType {
     INPUT(0, 1, "IN"),
     OUTPUT(1, 0, "OUT"),
@@ -21,10 +26,12 @@ public enum GateType {
         this.label = label;
     }
 
+    /** Number of input ports. */
     public int inputCount() {
         return inputCount;
     }
 
+    /** Number of output ports (0 or 1). */
     public int outputCount() {
         return outputCount;
     }
@@ -43,7 +50,11 @@ public enum GateType {
         };
     }
 
+    /** Whether the gate symbol carries an inversion bubble on its output. */
     public boolean invertedOutput() {
-        return this == NOT || this == NAND || this == NOR || this == XNOR;
+        return switch (this) {
+            case NOT, NAND, NOR, XNOR -> true;
+            default -> false;
+        };
     }
 }

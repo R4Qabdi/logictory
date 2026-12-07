@@ -15,6 +15,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Guest (local file) storage in {@link SchematicStore}. The database paths need a
+ * running MySQL server and are not covered here.
+ */
 class SchematicStoreTest {
 
     @TempDir
@@ -92,6 +96,7 @@ class SchematicStoreTest {
         assertTrue(store.listSavedSummaries(guest).isEmpty());
     }
 
+    /** A one-wire circuit: an active input feeding an output. */
     private static CircuitState sampleState() {
         Circuit circuit = new Circuit();
         Gate input = circuit.addGate(GateType.INPUT, 0, 0);
