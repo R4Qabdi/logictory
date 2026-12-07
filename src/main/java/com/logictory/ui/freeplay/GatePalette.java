@@ -23,8 +23,8 @@ import java.util.List;
 
 /** Left-hand palette; dragging an item drops a new gate onto the board. */
 public final class GatePalette extends JPanel {
-    private static final Color PANEL_BG = new Color(0x202127);
-    private static final Color ITEM_BG = new Color(0x2a2c34);
+    private static final Color PANEL_BG = com.logictory.ui.PastelPalette.LAVENDER;
+    private static final Color ITEM_BG = com.logictory.ui.PastelPalette.CREAM;
 
     public GatePalette(CircuitCanvas canvas) {
         this(canvas, List.of(GateType.values()));

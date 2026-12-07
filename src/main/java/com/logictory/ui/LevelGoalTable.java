@@ -17,11 +17,11 @@ import java.util.List;
 
 /** Read-only goal truth table shown while playing a campaign level. */
 public final class LevelGoalTable extends JPanel {
-    private static final Color TABLE_BG = new Color(0x21232a);
-    private static final Color TABLE_LINE = new Color(0x3a3d47);
-    private static final Color HEADER_BG = new Color(0x191a20);
-    private static final Color MISMATCH_BG = new Color(0x4a2a2e);
-    private static final Color GREEN = new Color(0x5fd07a);
+    private static final Color TABLE_BG = PastelPalette.CREAM;
+    private static final Color TABLE_LINE = PastelPalette.BORDER;
+    private static final Color HEADER_BG = PastelPalette.LAVENDER;
+    private static final Color MISMATCH_BG = PastelPalette.ROSE;
+    private static final Color GREEN = PastelPalette.MINT_DARK;
 
     private final List<JLabel> rowCells = new ArrayList<>();
     private final int columnCount;
@@ -36,19 +36,19 @@ public final class LevelGoalTable extends JPanel {
         JPanel caption = new JPanel(new BorderLayout(8, 0));
         caption.setOpaque(false);
         JLabel title = new JLabel("GOAL TRUTH TABLE");
-        title.setForeground(GatePainter.TEXT_DIM);
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 9f));
+        title.setForeground(new Color(0x6f6680));
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 11f));
         JLabel summary = new JLabel(level.inputCount() + " IN  /  " + level.outputCount() + " OUT",
                 SwingConstants.RIGHT);
-        summary.setForeground(GatePainter.ACCENT);
-        summary.setFont(summary.getFont().deriveFont(Font.BOLD, 9f));
+        summary.setForeground(new Color(0x9a7cb0));
+        summary.setFont(summary.getFont().deriveFont(Font.BOLD, 11f));
         caption.add(title, BorderLayout.WEST);
         caption.add(summary, BorderLayout.EAST);
 
         columnCount = level.inputCount() + level.outputCount();
         rowCount = level.rowCount();
         boolean dense = columnCount >= 6;
-        paddingX = dense ? 3 : 7;
+        paddingX = dense ? 5 : 9;
 
         JPanel grid = new JPanel(new GridLayout(rowCount + 1, columnCount, 0, 0));
         grid.setName("goal-table-grid");

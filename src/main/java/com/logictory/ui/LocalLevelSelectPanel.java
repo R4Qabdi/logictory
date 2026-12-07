@@ -30,11 +30,11 @@ import java.util.function.Consumer;
 
 /** Campaign level browser: one tab per category, with locked levels until the previous is cleared. */
 public final class LocalLevelSelectPanel extends JPanel {
-    private static final Color TILE_BG = new Color(0x2a2c34);
-    private static final Color SELECTED_BG = new Color(0x343741);
-    private static final Color AMBER = new Color(0xffb454);
-    private static final Color GREEN = new Color(0x5fd07a);
-    private static final Color CORAL = new Color(0xe88770);
+    private static final Color TILE_BG = PastelPalette.CREAM;
+    private static final Color SELECTED_BG = PastelPalette.LAVENDER;
+    private static final Color AMBER = PastelPalette.PEACH_DARK;
+    private static final Color GREEN = PastelPalette.MINT_DARK;
+    private static final Color CORAL = PastelPalette.ROSE_DARK;
 
     private final Runnable onBack;
     private final Consumer<Level> onPlay;
@@ -51,6 +51,8 @@ public final class LocalLevelSelectPanel extends JPanel {
     private final JLabel previewStatus = new JLabel();
     private final JLabel previewLockNote = new JLabel();
     private final JButton playButton = new JButton("Play Level");
+
+    private final JPanel previewTableHost = new JPanel(new BorderLayout());
 
     private Level selectedLevel;
     private boolean changingTab;
@@ -128,7 +130,7 @@ public final class LocalLevelSelectPanel extends JPanel {
         GridBagConstraints listConstraints = new GridBagConstraints();
         listConstraints.gridx = 0;
         listConstraints.gridy = 0;
-        listConstraints.weightx = 2;
+        listConstraints.weightx = 1.6;
         listConstraints.weighty = 1;
         listConstraints.fill = GridBagConstraints.BOTH;
         listConstraints.insets = new Insets(0, 0, 0, 14);
@@ -257,9 +259,12 @@ public final class LocalLevelSelectPanel extends JPanel {
         body.setOpaque(false);
         previewMeta.setName("preview-meta");
         previewMeta.setForeground(GatePainter.TEXT_DIM);
-        previewMeta.setFont(previewMeta.getFont().deriveFont(Font.BOLD, 10f));
+        previewMeta.setFont(previewMeta.getFont().deriveFont(Font.BOLD, 11f));
         body.add(previewDescription, BorderLayout.NORTH);
         body.add(previewMeta, BorderLayout.CENTER);
+        previewTableHost.setOpaque(false);
+        previewTableHost.setName("preview-table-host");
+        body.add(previewTableHost, BorderLayout.SOUTH);
         details.add(body, BorderLayout.CENTER);
         preview.add(details, BorderLayout.CENTER);
 
@@ -363,6 +368,11 @@ public final class LocalLevelSelectPanel extends JPanel {
         if (selectedTile != null) {
             selectedTile.button().setBackground(SELECTED_BG);
         }
+
+        previewTableHost.removeAll();
+        previewTableHost.add(new LevelGoalTable(level), BorderLayout.CENTER);
+        previewTableHost.revalidate();
+        previewTableHost.repaint();
     }
 
     private Level defaultLevel(LevelCategory category) {

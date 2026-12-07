@@ -28,7 +28,7 @@ class PreferencesStoreTest {
     void savedPreferencesRoundTrip() throws IOException {
         Path file = tempDir.resolve("nested/preferences.properties");
         PreferencesStore store = new PreferencesStore(file);
-        AppPreferences preferences = new AppPreferences(WireStyle.BEZIER, false, false);
+        AppPreferences preferences = new AppPreferences(WireStyle.BEZIER, false, false, 125);
 
         store.save(preferences);
 
@@ -38,12 +38,13 @@ class PreferencesStoreTest {
     @Test
     void invalidValuesFallBackToDefaults() throws IOException {
         Path file = tempDir.resolve("preferences.properties");
-        Files.writeString(file, "wireStyle=UNKNOWN\nshowGrid=not-a-boolean\n");
+        Files.writeString(file, "wireStyle=UNKNOWN\nshowGrid=not-a-boolean\nuiScalePercent=999\n");
 
         AppPreferences preferences = new PreferencesStore(file).load();
 
         assertEquals(WireStyle.SQUARE, preferences.wireStyle());
         assertEquals(true, preferences.showGrid());
         assertEquals(true, preferences.snapToGrid());
+        assertEquals(200, preferences.uiScalePercent());
     }
 }

@@ -20,6 +20,8 @@ public class LoginDialog extends JDialog {
         setResizable(false);
         initUI();
         pack();
+        UiScale.apply(this, 100);
+        pack();
         setLocationRelativeTo(owner);
     }
 

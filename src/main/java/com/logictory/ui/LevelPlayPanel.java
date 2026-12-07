@@ -1,16 +1,20 @@
 package com.logictory.ui;
 
+import com.logictory.auth.UserSession;
 import com.logictory.game.Circuit;
 import com.logictory.game.CircuitState;
 import com.logictory.game.GateType;
 import com.logictory.level.Level;
 import com.logictory.level.LevelCatalog;
+import com.logictory.level.LevelCategory;
 import com.logictory.level.LevelChecker;
 import com.logictory.level.ProgressStore;
+import com.logictory.prefs.AppPreferences;
 import com.logictory.ui.freeplay.CircuitCanvas;
 import com.logictory.ui.freeplay.GatePainter;
 import com.logictory.ui.freeplay.GatePalette;
-import com.logictory.ui.freeplay.WireStyle;
+import com.logictory.ui.freeplay.SchematicsDialog;
+import com.logictory.schematic.SchematicStore;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -24,21 +28,28 @@ import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.Window;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javax.swing.SwingUtilities;
 
 /** Plays a campaign level on the same circuit board used by freeplay. */
 public final class LevelPlayPanel extends JPanel {
-    private static final Color SIDE_BG = new Color(0x2a2c34);
-    private static final Color GREEN = new Color(0x5fd07a);
-    private static final Color CORAL = new Color(0xe88770);
+    private static final Color SIDE_BG = PastelPalette.CREAM;
+    private static final Color GREEN = PastelPalette.MINT_DARK;
+    private static final Color CORAL = PastelPalette.ROSE_DARK;
 
     private final Circuit circuit = new Circuit();
     private final CircuitCanvas canvas = new CircuitCanvas(circuit);
     private final ProgressStore progress;
     private final Runnable onBack;
     private final Runnable onProgressChanged;
+    private final Supplier<UserSession> sessionSupplier;
+    private final Consumer<AppPreferences> preferencesChanged;
+    private final SchematicStore schematicStore = new SchematicStore();
 
     private final JLabel titleLabel = new JLabel();
     private final JLabel nameLabel = new JLabel();
@@ -48,16 +59,30 @@ public final class LevelPlayPanel extends JPanel {
     private final JButton testButton = new JButton("Test Circuit");
     private final JButton nextButton = new JButton("Next Level");
     private final JButton resetButton = new JButton("Reset");
+    private final JButton preferencesButton = new JButton("Preferences");
+    private final JButton schematicsButton = new JButton("Schematics");
+    private final JButton pasteButton = new JButton("Paste");
 
     private Level level;
+    private AppPreferences preferences;
     private List<Integer> inputIds = List.of();
     private List<Integer> outputIds = List.of();
     private LevelGoalTable goalTable;
 
     public LevelPlayPanel(Runnable onBack, ProgressStore progress, Runnable onProgressChanged) {
+        this(onBack, progress, onProgressChanged, UserSession::guest,
+                AppPreferences.defaults(), ignored -> { });
+    }
+
+    public LevelPlayPanel(Runnable onBack, ProgressStore progress, Runnable onProgressChanged,
+                          Supplier<UserSession> sessionSupplier, AppPreferences preferences,
+                          Consumer<AppPreferences> preferencesChanged) {
         this.onBack = onBack;
         this.progress = progress;
         this.onProgressChanged = onProgressChanged;
+        this.sessionSupplier = sessionSupplier;
+        this.preferences = preferences;
+        this.preferencesChanged = preferencesChanged;
 
         setLayout(new BorderLayout());
         setBackground(GatePainter.BG);
@@ -69,15 +94,17 @@ public final class LevelPlayPanel extends JPanel {
         add(buildStatusBar(), BorderLayout.SOUTH);
 
         canvas.setStatusSink(statusLabel::setText);
-        canvas.setWireStyle(WireStyle.SQUARE);
+        canvas.setName("level-canvas");
+        canvas.applyPreferences(preferences);
     }
 
     public void open(Level level) {
         this.level = level;
+        canvas.applyPreferences(preferences);
         titleLabel.setText(level.category().displayName().toUpperCase()
                 + "  /  LEVEL " + level.displayNumber());
         nameLabel.setText(level.name());
-        mappingLabel.setText("<html><div style='width: 240px'>Inputs top to bottom: <b>"
+        mappingLabel.setText("<html><div style='width: 340px'>Inputs top to bottom: <b>"
                 + String.join(", ", level.inputLabels())
                 + "</b><br>Outputs top to bottom: <b>"
                 + String.join(", ", level.outputLabels()) + "</b></div></html>");
@@ -107,9 +134,27 @@ public final class LevelPlayPanel extends JPanel {
         resetButton.setFocusable(false);
         resetButton.addActionListener(event -> resetLevel());
 
+        preferencesButton.setName("level-preferences");
+        preferencesButton.setFocusable(false);
+        preferencesButton.addActionListener(event -> showPreferences());
+        schematicsButton.setName("level-schematics");
+        schematicsButton.setFocusable(false);
+        schematicsButton.addActionListener(event -> showSchematics());
+        pasteButton.setName("level-paste");
+        pasteButton.setToolTipText("Paste the copied schematic or circuit selection");
+        pasteButton.setFocusable(false);
+        pasteButton.addActionListener(event -> canvas.pasteClipboard());
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        actions.setOpaque(false);
+        actions.add(preferencesButton);
+        actions.add(schematicsButton);
+        actions.add(pasteButton);
+        actions.add(resetButton);
+
         header.add(back, BorderLayout.WEST);
         header.add(titles, BorderLayout.CENTER);
-        header.add(resetButton, BorderLayout.EAST);
+        header.add(actions, BorderLayout.EAST);
         return header;
     }
 
@@ -128,7 +173,9 @@ public final class LevelPlayPanel extends JPanel {
     private JPanel buildSidePanel() {
         JPanel side = new JPanel(new BorderLayout(0, 12));
         side.setBackground(SIDE_BG);
-        side.setPreferredSize(new Dimension(310, 0));
+        int scaledWidth = Math.round(390f * preferences.uiScalePercent() / 100f);
+        side.setPreferredSize(new Dimension(scaledWidth, 0));
+        side.setMinimumSize(new Dimension(Math.min(300, scaledWidth), 0));
         side.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 1, 0, 0, GatePainter.BORDER),
                 new EmptyBorder(16, 16, 16, 16)));
@@ -137,9 +184,9 @@ public final class LevelPlayPanel extends JPanel {
         details.setOpaque(false);
         JLabel eyebrow = new JLabel("OBJECTIVE");
         eyebrow.setForeground(GatePainter.ACCENT);
-        eyebrow.setFont(eyebrow.getFont().deriveFont(Font.BOLD, 9f));
-        mappingLabel.setForeground(GatePainter.TEXT_DIM);
-        mappingLabel.setFont(mappingLabel.getFont().deriveFont(Font.PLAIN, 11f));
+        eyebrow.setFont(eyebrow.getFont().deriveFont(Font.BOLD, 11f));
+        mappingLabel.setForeground(GatePainter.TEXT);
+        mappingLabel.setFont(mappingLabel.getFont().deriveFont(Font.BOLD, 13f));
         details.add(eyebrow, BorderLayout.NORTH);
         details.add(mappingLabel, BorderLayout.CENTER);
 
@@ -244,5 +291,30 @@ public final class LevelPlayPanel extends JPanel {
             return;
         }
         open(next);
+    }
+
+    public void applyPreferences(AppPreferences next) {
+        preferences = next;
+        canvas.applyPreferences(next);
+    }
+
+    private void showPreferences() {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        new PreferencesDialog(owner, preferences, next -> {
+            preferences = next;
+            canvas.applyPreferences(next);
+            preferencesChanged.accept(next);
+        }).setVisible(true);
+    }
+
+    private void showSchematics() {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        boolean showOnline = level != null && allowsOnlineSchematics(level.category());
+        new SchematicsDialog(owner, canvas, sessionSupplier, schematicStore,
+                SchematicsDialog.SAVED_TAB, showOnline).setVisible(true);
+    }
+
+    static boolean allowsOnlineSchematics(LevelCategory category) {
+        return category == LevelCategory.CHALLENGES;
     }
 }

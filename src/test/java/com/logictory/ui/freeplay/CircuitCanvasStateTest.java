@@ -108,4 +108,27 @@ class CircuitCanvasStateTest {
             assertEquals(1, target.wires().size());
         });
     }
+
+    @Test
+    void pastedGatesDoNotOverwriteExistingOnBoard() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            Circuit source = new Circuit();
+            Gate input = source.addGate(GateType.INPUT, 0, 0);
+            Gate output = source.addGate(GateType.OUTPUT, 200, 0);
+            source.connect(input.id(), output.id(), 0);
+            Circuit target = new Circuit();
+            target.addGate(GateType.INPUT, 100, 100);
+            target.addGate(GateType.OUTPUT, 300, 100);
+            CircuitCanvas canvas = new CircuitCanvas(target);
+
+            canvas.copyState(source.snapshot());
+            canvas.pasteClipboard();
+
+            assertEquals(4, target.gates().size());
+            assertEquals(2, target.gates().stream()
+                    .filter(gate -> gate.type() == GateType.INPUT).count());
+            assertEquals(2, target.gates().stream()
+                    .filter(gate -> gate.type() == GateType.OUTPUT).count());
+        });
+    }
 }

@@ -12,23 +12,23 @@ import java.awt.Point;
 
 /** Java2D rendering for gates, ports and the palette icons. No image assets required. */
 public final class GatePainter {
-    public static final Color BG = new Color(0x1b1c21);
-    public static final Color GRID_MINOR = new Color(0x24252c);
-    public static final Color GRID_MAJOR = new Color(0x32343d);
-    public static final Color WIRE_ON = new Color(0x5fd07a);
-    public static final Color WIRE_OFF = new Color(0x6b7180);
-    public static final Color ACCENT = new Color(0xffb454);
-    public static final Color TEXT = new Color(0xe8eaf0);
-    public static final Color TEXT_DIM = new Color(0x9aa0b0);
-    public static final Color BORDER = new Color(0x4a4f61);
-    public static final Color PORT = new Color(0x14151a);
-    public static final Color PORT_RING = new Color(0x8a90a3);
+    public static final Color BG = new Color(0xf7f5fa);
+    public static final Color GRID_MINOR = new Color(0xeeeaf4);
+    public static final Color GRID_MAJOR = new Color(0xded7e8);
+    public static final Color WIRE_ON = com.logictory.ui.PastelPalette.MINT_DARK;
+    public static final Color WIRE_OFF = com.logictory.ui.PastelPalette.LAVENDER_DARK;
+    public static final Color ACCENT = com.logictory.ui.PastelPalette.PEACH_DARK;
+    public static final Color TEXT = com.logictory.ui.PastelPalette.TEXT;
+    public static final Color TEXT_DIM = com.logictory.ui.PastelPalette.TEXT_DIM;
+    public static final Color BORDER = com.logictory.ui.PastelPalette.BORDER;
+    public static final Color PORT = com.logictory.ui.PastelPalette.CREAM;
+    public static final Color PORT_RING = com.logictory.ui.PastelPalette.LAVENDER_DARK;
 
-    private static final Color LOGIC_BODY = new Color(0x2c2f3a);
-    private static final Color INPUT_BODY = new Color(0x27352c);
-    private static final Color INPUT_BORDER = new Color(0x4c7a56);
-    private static final Color OUTPUT_BODY = new Color(0x352c27);
-    private static final Color OUTPUT_BORDER = new Color(0x7a5a4c);
+    private static final Color LOGIC_BODY = new Color(0xe8e1f1);
+    private static final Color INPUT_BODY = new Color(0xdceee5);
+    private static final Color INPUT_BORDER = new Color(0x86b69d);
+    private static final Color OUTPUT_BODY = new Color(0xf3dedf);
+    private static final Color OUTPUT_BORDER = new Color(0xc98f96);
     private static final Color LED_OFF = new Color(0x4b4f5c);
     private static final Color SHADOW = new Color(0, 0, 0, 90);
     private static final Font LABEL_FONT = new Font("SansSerif", Font.BOLD, 15);

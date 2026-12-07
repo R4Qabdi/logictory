@@ -17,6 +17,7 @@ public final class PreferencesStore {
     private static final String WIRE_STYLE = "wireStyle";
     private static final String SHOW_GRID = "showGrid";
     private static final String SNAP_TO_GRID = "snapToGrid";
+    private static final String UI_SCALE_PERCENT = "uiScalePercent";
 
     private final Path file;
 
@@ -48,29 +49,34 @@ public final class PreferencesStore {
         return new AppPreferences(
                 style,
                 booleanValue(properties, SHOW_GRID, true),
-                booleanValue(properties, SNAP_TO_GRID, true));
+                booleanValue(properties, SNAP_TO_GRID, true),
+                intValue(properties, UI_SCALE_PERCENT, 100));
     }
 
     private static boolean booleanValue(Properties properties, String key, boolean fallback) {
         String value = properties.getProperty(key);
-        if ("true".equalsIgnoreCase(value)) {
-            return true;
-        }
-        if ("false".equalsIgnoreCase(value)) {
-            return false;
-        }
+        if ("true".equalsIgnoreCase(value)) return true;
+        if ("false".equalsIgnoreCase(value)) return false;
         return fallback;
+    }
+
+    private static int intValue(Properties properties, String key, int fallback) {
+        try {
+            int value = Integer.parseInt(properties.getProperty(key, Integer.toString(fallback)));
+            return Math.max(75, Math.min(200, value));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     public void save(AppPreferences preferences) throws IOException {
         Path parent = file.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
+        if (parent != null) Files.createDirectories(parent);
         Properties properties = new Properties();
         properties.setProperty(WIRE_STYLE, preferences.wireStyle().name());
         properties.setProperty(SHOW_GRID, Boolean.toString(preferences.showGrid()));
         properties.setProperty(SNAP_TO_GRID, Boolean.toString(preferences.snapToGrid()));
+        properties.setProperty(UI_SCALE_PERCENT, Integer.toString(preferences.uiScalePercent()));
         try (OutputStream out = Files.newOutputStream(file)) {
             properties.store(out, "Logictory preferences");
         }

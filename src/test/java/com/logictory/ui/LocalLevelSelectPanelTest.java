@@ -77,14 +77,14 @@ class LocalLevelSelectPanelTest {
     }
 
     @Test
-    void previewDoesNotRevealAGoalTable() throws Exception {
+    void previewShowsTheGoalTable() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             LocalLevelSelectPanel panel = newPanel(new ProgressStore(tempDir.resolve("progress.properties")));
 
             JComponent preview = find(panel, JComponent.class, "level-preview");
             assertNotNull(preview);
-            assertTrue(namedComponents(preview, "goal-table").isEmpty());
-            assertTrue(namedComponents(preview, "truth-table").isEmpty());
+            assertFalse(namedComponents(preview, "goal-table").isEmpty());
+            assertFalse(namedComponents(preview, "goal-table-grid").isEmpty());
             JLabel meta = find(preview, JLabel.class, "preview-meta");
             assertEquals("1 INPUT  /  1 OUTPUT", meta.getText());
         });

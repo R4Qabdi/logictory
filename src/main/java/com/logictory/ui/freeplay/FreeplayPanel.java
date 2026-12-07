@@ -36,6 +36,7 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** Freeplay board embedded in the main window: palette on the left, board in the centre. */
@@ -45,8 +46,8 @@ public final class FreeplayPanel extends JPanel {
     private final JLabel statusLabel = new JLabel(" ");
     private final Runnable onBack;
     private final Supplier<UserSession> sessionSupplier;
-    private final PreferencesStore preferencesStore = new PreferencesStore();
     private final SchematicStore schematicStore = new SchematicStore();
+    private final Consumer<AppPreferences> preferencesChanged;
 
     private AppPreferences preferences;
     private JMenuBar menuBar;
@@ -73,9 +74,15 @@ public final class FreeplayPanel extends JPanel {
     }
 
     public FreeplayPanel(Runnable onBack, Supplier<UserSession> sessionSupplier) {
+        this(onBack, sessionSupplier, loadPreferences(), FreeplayPanel::savePreferences);
+    }
+
+    public FreeplayPanel(Runnable onBack, Supplier<UserSession> sessionSupplier,
+                         AppPreferences preferences, Consumer<AppPreferences> preferencesChanged) {
         this.onBack = onBack;
         this.sessionSupplier = sessionSupplier;
-        this.preferences = preferencesStore.load();
+        this.preferences = preferences;
+        this.preferencesChanged = preferencesChanged;
         this.canvas.applyPreferences(preferences);
         setLayout(new BorderLayout());
 
@@ -158,14 +165,14 @@ public final class FreeplayPanel extends JPanel {
         showGridItem.addActionListener(e -> {
             if (!syncingPreferences) {
                 updatePreferences(new AppPreferences(
-                        preferences.wireStyle(), showGridItem.isSelected(), preferences.snapToGrid()));
+                        preferences.wireStyle(), showGridItem.isSelected(), preferences.snapToGrid(), preferences.uiScalePercent()));
             }
         });
         snapToGridItem = new JCheckBoxMenuItem("Snap to Grid", preferences.snapToGrid());
         snapToGridItem.addActionListener(e -> {
             if (!syncingPreferences) {
                 updatePreferences(new AppPreferences(
-                        preferences.wireStyle(), preferences.showGrid(), snapToGridItem.isSelected()));
+                        preferences.wireStyle(), preferences.showGrid(), snapToGridItem.isSelected(), preferences.uiScalePercent()));
             }
         });
         view.add(showGridItem);
@@ -208,10 +215,24 @@ public final class FreeplayPanel extends JPanel {
         preferences = next;
         canvas.applyPreferences(preferences);
         syncPreferenceControls();
+        preferencesChanged.accept(next);
+    }
+
+    public void applyPreferences(AppPreferences next) {
+        preferences = next;
+        canvas.applyPreferences(next);
+        syncPreferenceControls();
+    }
+
+    private static AppPreferences loadPreferences() {
+        return new PreferencesStore().load();
+    }
+
+    private static void savePreferences(AppPreferences preferences) {
         try {
-            preferencesStore.save(preferences);
-        } catch (IOException e) {
-            statusLabel.setText("Could not save preferences: " + e.getMessage());
+            new PreferencesStore().save(preferences);
+        } catch (IOException ignored) {
+            // Standalone panels have no application-level error surface.
         }
     }
 
@@ -348,7 +369,7 @@ public final class FreeplayPanel extends JPanel {
             WireStyle style = (WireStyle) wireStyleCombo.getSelectedItem();
             if (style != null && style != preferences.wireStyle()) {
                 updatePreferences(new AppPreferences(
-                        style, preferences.showGrid(), preferences.snapToGrid()));
+                        style, preferences.showGrid(), preferences.snapToGrid(), preferences.uiScalePercent()));
             }
         });
         right.add(wireLabel);

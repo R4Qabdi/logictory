@@ -50,6 +50,7 @@ public final class SchematicsDialog extends JDialog {
     private final CircuitCanvas canvas;
     private final Supplier<UserSession> sessionSupplier;
     private final SchematicStore store;
+    private final boolean showOnline;
 
     private final JTextField searchField = new JTextField(20);
     private final DefaultListModel<SchematicSummary> savedModel = new DefaultListModel<>();
@@ -80,10 +81,17 @@ public final class SchematicsDialog extends JDialog {
     public SchematicsDialog(Window owner, CircuitCanvas canvas,
                             Supplier<UserSession> sessionSupplier, SchematicStore store,
                             int initialTab) {
+        this(owner, canvas, sessionSupplier, store, initialTab, true);
+    }
+
+    public SchematicsDialog(Window owner, CircuitCanvas canvas,
+                            Supplier<UserSession> sessionSupplier, SchematicStore store,
+                            int initialTab, boolean showOnline) {
         super(owner, "Schematics", ModalityType.APPLICATION_MODAL);
         this.canvas = canvas;
         this.sessionSupplier = sessionSupplier;
         this.store = store;
+        this.showOnline = showOnline;
 
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setContentPane(buildContent());
@@ -91,12 +99,14 @@ public final class SchematicsDialog extends JDialog {
         setMinimumSize(new Dimension(620, 420));
         pack();
         setLocationRelativeTo(owner);
-        if (initialTab == ONLINE_TAB) {
+        if (showOnline && initialTab == ONLINE_TAB) {
             tabs.setSelectedIndex(ONLINE_TAB);
         }
 
         refreshSaved();
-        refreshOnline(false);
+        if (showOnline) {
+            refreshOnline(false);
+        }
         SwingUtilities.invokeLater(searchField::requestFocusInWindow);
     }
 
@@ -128,7 +138,11 @@ public final class SchematicsDialog extends JDialog {
         onlineStatus.setFont(onlineStatus.getFont().deriveFont(Font.PLAIN, 11f));
 
         tabs.addTab("Saved", buildSavedTab());
-        tabs.addTab("Online", buildOnlineTab());
+        if (showOnline) {
+            tabs.addTab("Online", buildOnlineTab());
+        } else {
+            savedPublish.setVisible(false);
+        }
         root.add(tabs, BorderLayout.CENTER);
 
         JPanel footer = new JPanel(new BorderLayout(12, 0));
@@ -268,6 +282,9 @@ public final class SchematicsDialog extends JDialog {
     }
 
     private void refreshOnline(boolean force) {
+        if (!showOnline) {
+            return;
+        }
         int request = ++onlineRequest;
         onlineStatus.setForeground(GatePainter.TEXT_DIM);
         onlineStatus.setText("Loading online schematics...");
@@ -423,6 +440,9 @@ public final class SchematicsDialog extends JDialog {
     }
 
     private void publishSaved() {
+        if (!showOnline) {
+            return;
+        }
         SchematicSummary schematic = savedList.getSelectedValue();
         if (schematic == null) {
             return;
@@ -534,5 +554,31 @@ public final class SchematicsDialog extends JDialog {
             }
             return this;
         }
+    }
+
+    public SchematicsDialog(Window owner, CircuitCanvas canvas,
+                            Supplier<UserSession> sessionSupplier, SchematicStore store,
+                            int initialTab, boolean showOnline, int uiScalePercent) {
+        super(owner, "Schematics", ModalityType.APPLICATION_MODAL);
+        this.canvas = canvas;
+        this.sessionSupplier = sessionSupplier;
+        this.store = store;
+        this.showOnline = showOnline;
+
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        setContentPane(buildContent());
+        setPreferredSize(new Dimension(760, 520));
+        setMinimumSize(new Dimension(620, 420));
+        pack();
+        setLocationRelativeTo(owner);
+        if (showOnline && initialTab == ONLINE_TAB) {
+            tabs.setSelectedIndex(ONLINE_TAB);
+        }
+
+        refreshSaved();
+        if (showOnline) {
+            refreshOnline(false);
+        }
+        SwingUtilities.invokeLater(searchField::requestFocusInWindow);
     }
 }

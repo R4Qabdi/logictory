@@ -3,6 +3,8 @@ package com.logictory.ui;
 import com.logictory.level.LevelCatalog;
 import com.logictory.level.LevelCategory;
 import com.logictory.level.ProgressStore;
+import com.logictory.prefs.AppPreferences;
+import com.logictory.ui.freeplay.WireStyle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -36,6 +38,38 @@ class LevelPlayPanelTest {
             assertEquals(6, goal.getComponentCount());
             assertTrue(button(panel, "level-test").isEnabled());
             assertFalse(button(panel, "level-next").isEnabled());
+        });
+    }
+
+    @Test
+    void levelPlayExposesPreferencesSchematicsAndPasteActions() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            LevelPlayPanel panel = new LevelPlayPanel(() -> { },
+                    new ProgressStore(tempDir.resolve("progress.properties")), () -> { });
+
+            panel.open(LevelCatalog.level(LevelCategory.BASIC, 1));
+
+            assertTrue(button(panel, "level-preferences").isEnabled());
+            assertTrue(button(panel, "level-schematics").isEnabled());
+            assertTrue(button(panel, "level-paste").isEnabled());
+        });
+    }
+
+    @Test
+    void levelPreferencesApplyImmediatelyAndOnlineSchematicsRequireChallenges() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            final AppPreferences[] received = new AppPreferences[1];
+            LevelPlayPanel panel = new LevelPlayPanel(() -> { },
+                    new ProgressStore(tempDir.resolve("progress.properties")), () -> { },
+                    com.logictory.auth.UserSession::guest,
+                    AppPreferences.defaults(), next -> received[0] = next);
+
+            AppPreferences next = new AppPreferences(WireStyle.BEZIER, false, false);
+            panel.applyPreferences(next);
+
+            assertFalse(LevelPlayPanel.allowsOnlineSchematics(LevelCategory.BASIC));
+            assertFalse(LevelPlayPanel.allowsOnlineSchematics(LevelCategory.COMBINATION));
+            assertTrue(LevelPlayPanel.allowsOnlineSchematics(LevelCategory.CHALLENGES));
         });
     }
 

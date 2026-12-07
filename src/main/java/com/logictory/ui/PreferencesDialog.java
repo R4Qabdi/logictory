@@ -29,6 +29,9 @@ public final class PreferencesDialog extends JDialog {
     private final JComboBox<WireStyle> wireStyle = new JComboBox<>(WireStyle.values());
     private final JCheckBox showGrid = new JCheckBox("Show grid");
     private final JCheckBox snapToGrid = new JCheckBox("Snap gates to grid");
+    private final JComboBox<String> uiScale = new JComboBox<>(new String[]{
+            "75% — Compact", "100% — Default", "125% — Large", "150% — Larger", "200% — Maximum"
+    });
     private boolean updating;
 
     public PreferencesDialog(Window owner, AppPreferences current, Consumer<AppPreferences> onChange) {
@@ -40,12 +43,16 @@ public final class PreferencesDialog extends JDialog {
         wireStyle.setSelectedItem(current.wireStyle());
         showGrid.setSelected(current.showGrid());
         snapToGrid.setSelected(current.snapToGrid());
+        uiScale.setSelectedIndex(scaleIndex(current.uiScalePercent()));
 
         wireStyle.addActionListener(e -> notifyChange());
         showGrid.addActionListener(e -> notifyChange());
         snapToGrid.addActionListener(e -> notifyChange());
+        uiScale.addActionListener(e -> notifyChange());
 
         setContentPane(buildContent());
+        pack();
+        UiScale.apply(this, current.uiScalePercent());
         pack();
         setLocationRelativeTo(owner);
     }
@@ -54,7 +61,7 @@ public final class PreferencesDialog extends JDialog {
         JPanel root = new JPanel(new BorderLayout(12, 14));
         root.setBorder(BorderFactory.createEmptyBorder(18, 22, 16, 22));
 
-        JLabel title = new JLabel("Freeplay Preferences");
+        JLabel title = new JLabel("Board Preferences");
         title.setFont(title.getFont().deriveFont(Font.BOLD, 17f));
         root.add(title, BorderLayout.NORTH);
 
@@ -79,6 +86,11 @@ public final class PreferencesDialog extends JDialog {
         form.add(snapToGrid, gbc);
 
         gbc.gridy = 3;
+        form.add(new JLabel("UI scale:"), gbc);
+        gbc.gridx = 1;
+        form.add(uiScale, gbc);
+
+        gbc.gridy = 4;
         JLabel note = new JLabel("Changes are saved automatically.");
         note.setForeground(GatePainter.TEXT_DIM);
         note.setFont(note.getFont().deriveFont(Font.PLAIN, 11f));
@@ -107,6 +119,7 @@ public final class PreferencesDialog extends JDialog {
         wireStyle.setSelectedItem(defaults.wireStyle());
         showGrid.setSelected(defaults.showGrid());
         snapToGrid.setSelected(defaults.snapToGrid());
+        uiScale.setSelectedIndex(scaleIndex(defaults.uiScalePercent()));
         updating = false;
         notifyChange();
     }
@@ -118,6 +131,28 @@ public final class PreferencesDialog extends JDialog {
         onChange.accept(new AppPreferences(
                 (WireStyle) wireStyle.getSelectedItem(),
                 showGrid.isSelected(),
-                snapToGrid.isSelected()));
+                snapToGrid.isSelected(),
+                scalePercent(uiScale.getSelectedIndex())));
+    }
+
+    private int scaleIndex(int percent) {
+        switch (percent) {
+            case 75: return 0;
+            case 100: return 1;
+            case 125: return 2;
+            case 150: return 3;
+            case 200: return 4;
+            default: return 1;
+        }
+    }
+
+    private int scalePercent(int index) {
+        return switch (index) {
+            case 0 -> 75;
+            case 2 -> 125;
+            case 3 -> 150;
+            case 4 -> 200;
+            default -> 100;
+        };
     }
 }
