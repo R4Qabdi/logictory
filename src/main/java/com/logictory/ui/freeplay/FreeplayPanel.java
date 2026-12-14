@@ -10,6 +10,8 @@ import com.logictory.prefs.PreferencesStore;
 import com.logictory.schematic.SchematicException;
 import com.logictory.schematic.SchematicStore;
 import com.logictory.ui.PreferencesDialog;
+import com.logictory.ui.kit.Ui;
+import com.logictory.ui.theme.ThemeManager;
 
 import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
@@ -252,7 +254,7 @@ public final class FreeplayPanel extends JPanel {
 
     /** Applies a user-initiated change, keeping the current UI scale. */
     private void updatePreferences(WireStyle wireStyle, boolean showGrid, boolean snapToGrid) {
-        updatePreferences(new AppPreferences(wireStyle, showGrid, snapToGrid, preferences.uiScalePercent()));
+        updatePreferences(preferences.withBoard(wireStyle, showGrid, snapToGrid));
     }
 
     /** Applies a user-initiated change and notifies the host so it can persist it. */
@@ -396,40 +398,57 @@ public final class FreeplayPanel extends JPanel {
         JScrollPane paletteScroll = new JScrollPane(palette);
         paletteScroll.setBorder(null);
         paletteScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-        paletteScroll.getViewport().setBackground(palette.getBackground());
+        ThemeManager.style(paletteScroll, sp -> {
+            sp.getViewport().setBackground(ThemeManager.palette().surfaceAlt());
+            sp.setBorder(javax.swing.BorderFactory.createMatteBorder(0, 0, 0, 1, ThemeManager.palette().border()));
+        });
         paletteScroll.getVerticalScrollBar().setUnitIncrement(PALETTE_SCROLL_INCREMENT);
         return paletteScroll;
     }
 
     /** Two rows: title/hint/board actions on top, edit buttons below. */
     private JComponent buildToolbar() {
-        JPanel bar = new JPanel(new BorderLayout(0, 6));
-        bar.setBorder(new EmptyBorder(8, 12, 8, 12));
+        JPanel bar = new JPanel(new BorderLayout(0, 8));
+        ThemeManager.style(bar, b -> {
+            b.setBackground(ThemeManager.palette().surface());
+            b.setBorder(javax.swing.BorderFactory.createCompoundBorder(
+                    javax.swing.BorderFactory.createMatteBorder(0, 0, 1, 0, ThemeManager.palette().border()),
+                    new EmptyBorder(10, 14, 10, 14)));
+        });
         bar.add(buildToolbarTopRow(), BorderLayout.NORTH);
         bar.add(buildToolbarEditRow(), BorderLayout.SOUTH);
         return bar;
     }
 
     private JPanel buildToolbarTopRow() {
-        JPanel top = new JPanel(new BorderLayout(12, 0));
+        JPanel top = Ui.clear(new BorderLayout(12, 0));
 
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        JLabel title = new JLabel("FREEPLAY SANDBOX");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 15f));
-        left.add(title);
+        JPanel left = Ui.clear(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        JButton back = Ui.ghost("←  Menu");
+        back.setName("freeplay-back");
+        back.setFocusable(false);
+        back.addActionListener(e -> onBack.run());
+        left.add(back);
+        JPanel titles = Ui.clear(new BorderLayout(0, 0));
+        titles.add(Ui.eyebrow("Sandbox"), BorderLayout.NORTH);
+        titles.add(Ui.title("Freeplay Board", 17f), BorderLayout.CENTER);
+        left.add(titles);
 
-        JLabel hint = dimLabel("Drag gates from the palette  •  click INPUT to toggle  •  drag output → input to wire  •  drag empty space to select",
-                Font.PLAIN, HINT_FONT_SIZE);
-
-        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        right.add(toolbarButton("Schematics", "Browse saved and online schematics", this::showSchematics));
-        right.add(dimLabel("Wire:", Font.PLAIN, 12f));
+        JPanel right = Ui.clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        JButton schematics = Ui.secondary("◇  Schematics");
+        schematics.setToolTipText("Browse saved and online schematics");
+        schematics.setFocusable(false);
+        schematics.addActionListener(e -> showSchematics());
+        right.add(schematics);
+        right.add(dimLabel("Wire", Font.PLAIN, 12f));
         right.add(buildWireStyleCombo());
-        right.add(toolbarButton("Fit View", null, canvas::fitView));
-        right.add(toolbarButton("Clear Board", null, this::confirmClearBoard));
+        right.add(Ui.ghost(toolbarButton("⤢  Fit View", "Zoom to show every gate", canvas::fitView)));
+        JButton clear = Ui.danger("Clear Board");
+        clear.setFocusable(false);
+        clear.addActionListener(e -> confirmClearBoard());
+        right.add(clear);
 
         top.add(left, BorderLayout.WEST);
-        top.add(hint, BorderLayout.CENTER);
         top.add(right, BorderLayout.EAST);
         return top;
     }
@@ -458,16 +477,15 @@ public final class FreeplayPanel extends JPanel {
     }
 
     private JPanel buildToolbarEditRow() {
-        JPanel edit = new JPanel(new BorderLayout(12, 0));
+        JPanel edit = Ui.clear(new BorderLayout(12, 0));
 
-        JPanel editButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        editButtons.add(dimLabel("EDIT", Font.BOLD, HINT_FONT_SIZE));
-        undoButton = toolbarButton("Undo", "Undo last change (Ctrl+Z)", canvas::undo);
-        redoButton = toolbarButton("Redo", "Redo last change (Ctrl+Y or Ctrl+Shift+Z)", canvas::redo);
-        selectAllButton = toolbarButton("Select All", "Select every gate and wire (Ctrl+A)", canvas::selectAll);
-        copyButton = toolbarButton("Copy", "Copy selected gates (Ctrl+C)", canvas::copySelection);
-        cutButton = toolbarButton("Cut", "Cut selected gates (Ctrl+X)", canvas::cutSelection);
-        pasteButton = toolbarButton("Paste", "Paste copied gates (Ctrl+V)", canvas::pasteClipboard);
+        JPanel editButtons = Ui.clear(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        undoButton = Ui.ghost(toolbarButton("↶  Undo", "Undo last change (Ctrl+Z)", canvas::undo));
+        redoButton = Ui.ghost(toolbarButton("↷  Redo", "Redo last change (Ctrl+Y or Ctrl+Shift+Z)", canvas::redo));
+        selectAllButton = Ui.ghost(toolbarButton("Select All", "Select every gate and wire (Ctrl+A)", canvas::selectAll));
+        copyButton = Ui.ghost(toolbarButton("Copy", "Copy selected gates (Ctrl+C)", canvas::copySelection));
+        cutButton = Ui.ghost(toolbarButton("Cut", "Cut selected gates (Ctrl+X)", canvas::cutSelection));
+        pasteButton = Ui.ghost(toolbarButton("Paste", "Paste copied gates (Ctrl+V)", canvas::pasteClipboard));
         editButtons.add(undoButton);
         editButtons.add(redoButton);
         editButtons.add(selectAllButton);
@@ -500,8 +518,7 @@ public final class FreeplayPanel extends JPanel {
 
     /** Label in the secondary text colour with the given font style and size. */
     private static JLabel dimLabel(String text, int fontStyle, float fontSize) {
-        JLabel label = new JLabel(text);
-        label.setForeground(GatePainter.TEXT_DIM);
+        JLabel label = Ui.dim(text, fontSize);
         label.setFont(label.getFont().deriveFont(fontStyle, fontSize));
         return label;
     }
@@ -536,12 +553,17 @@ public final class FreeplayPanel extends JPanel {
 
     private JComponent buildStatusBar() {
         JPanel bar = new JPanel(new BorderLayout(16, 0));
-        bar.setBorder(new EmptyBorder(6, 14, 8, 14));
+        ThemeManager.style(bar, b -> {
+            b.setBackground(ThemeManager.palette().surface());
+            b.setBorder(javax.swing.BorderFactory.createCompoundBorder(
+                    javax.swing.BorderFactory.createMatteBorder(1, 0, 0, 0, ThemeManager.palette().border()),
+                    new EmptyBorder(6, 14, 8, 14)));
+        });
 
-        statusLabel.setForeground(GatePainter.TEXT_DIM);
+        Ui.foreground(statusLabel, p -> p.textDim());
         statusLabel.setFont(statusLabel.getFont().deriveFont(Font.PLAIN, 12f));
 
-        JLabel keys = dimLabel("Delete = remove  •  drag empty space = select  •  wheel = zoom  •  hold space + drag = pan",
+        JLabel keys = dimLabel("Click INPUT to toggle  •  drag output → input to wire  •  wheel = zoom  •  space + drag = pan",
                 Font.PLAIN, HINT_FONT_SIZE);
 
         bar.add(statusLabel, BorderLayout.WEST);

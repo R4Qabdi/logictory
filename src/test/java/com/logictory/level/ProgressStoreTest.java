@@ -19,7 +19,7 @@ class ProgressStoreTest {
     void firstLevelsAreUnlockedAndEverythingElseIsLocked() {
         ProgressStore store = new ProgressStore(tempDir.resolve("progress.properties"));
 
-        for (LevelCategory category : LevelCategory.values()) {
+        for (LevelCategory category : LevelCategory.campaign()) {
             assertTrue(store.isUnlocked(LevelCatalog.level(category, 1)));
             assertFalse(store.isUnlocked(LevelCatalog.level(category, 2)));
         }

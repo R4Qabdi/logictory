@@ -6,6 +6,11 @@ import com.logictory.schematic.SchematicException;
 import com.logictory.schematic.SchematicStore;
 import com.logictory.schematic.SchematicSummary;
 
+import com.logictory.ui.kit.RoundedCard;
+import com.logictory.ui.kit.Ui;
+import com.logictory.ui.theme.ThemeManager;
+import com.logictory.ui.theme.ThemePalette;
+
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
@@ -24,7 +29,6 @@ import javax.swing.SwingWorker;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -62,7 +66,6 @@ public final class SchematicsDialog extends JDialog {
     /** Tab index of published (community) schematics. */
     public static final int ONLINE_TAB = 1;
 
-    private static final Color ERROR = new Color(0xd97777);
     private static final int PREFERRED_WIDTH = 760;
     private static final int PREFERRED_HEIGHT = 520;
     private static final int MINIMUM_WIDTH = 620;
@@ -84,10 +87,10 @@ public final class SchematicsDialog extends JDialog {
     private final JLabel onlineStatus = new JLabel(" ");
     private final JTabbedPane tabs = new JTabbedPane();
 
-    private final JButton savedCopy = new JButton("Copy to Clipboard");
-    private final JButton savedPublish = new JButton("Publish Online");
-    private final JButton savedDelete = new JButton("Delete");
-    private final JButton onlineCopy = new JButton("Copy to Clipboard");
+    private final JButton savedCopy = Ui.primary("Copy to Clipboard");
+    private final JButton savedPublish = Ui.secondary("Publish Online");
+    private final JButton savedDelete = Ui.danger("Delete");
+    private final JButton onlineCopy = Ui.primary("Copy to Clipboard");
 
     /** Unfiltered results of the latest completed load, per tab. */
     private List<SchematicSummary> savedAll = List.of();
@@ -159,8 +162,8 @@ public final class SchematicsDialog extends JDialog {
     // ---------------------------------------------------------------- layout
 
     private JPanel buildContent() {
-        JPanel root = new JPanel(new BorderLayout(12, 12));
-        root.setBorder(BorderFactory.createEmptyBorder(16, 18, 14, 18));
+        JPanel root = Ui.background(new JPanel(new BorderLayout(12, 12)), ThemePalette::background);
+        root.setBorder(BorderFactory.createEmptyBorder(18, 20, 16, 20));
         root.add(buildHeader(), BorderLayout.NORTH);
 
         configureList(savedList);
@@ -174,9 +177,12 @@ public final class SchematicsDialog extends JDialog {
         } else {
             savedPublish.setVisible(false);
         }
-        root.add(tabs, BorderLayout.CENTER);
+        RoundedCard tabsCard = new RoundedCard(new BorderLayout());
+        tabsCard.padding(8, 10, 10, 10);
+        tabsCard.add(tabs, BorderLayout.CENTER);
+        root.add(tabsCard, BorderLayout.CENTER);
 
-        JButton close = new JButton("Close");
+        JButton close = Ui.secondary("Close");
         close.addActionListener(e -> dispose());
         root.add(buildFooter(close), BorderLayout.SOUTH);
 
@@ -195,26 +201,24 @@ public final class SchematicsDialog extends JDialog {
     }
 
     private JPanel buildHeader() {
-        JPanel header = new JPanel(new BorderLayout(12, 0));
-        JLabel title = new JLabel("Schematics");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 18f));
-        JPanel search = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        JLabel searchLabel = new JLabel("Search by name:");
-        searchLabel.setForeground(GatePainter.TEXT_DIM);
+        JPanel header = Ui.clear(new BorderLayout(12, 0));
+        JPanel titles = Ui.clear(new BorderLayout(0, 2));
+        titles.add(Ui.eyebrow("Library"), BorderLayout.NORTH);
+        titles.add(Ui.title("Schematics", 20f), BorderLayout.CENTER);
+        JPanel search = Ui.clear(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         // Placeholder hint; honoured by FlatLaf, ignored by other look-and-feels.
-        searchField.putClientProperty("JTextField.placeholderText", "Type a schematic name");
-        search.add(searchLabel);
+        searchField.putClientProperty("JTextField.placeholderText", "Search by name");
+        searchField.putClientProperty("JTextField.leadingIcon", null);
+        searchField.putClientProperty(com.formdev.flatlaf.FlatClientProperties.STYLE, "arc: 999; margin: 5,12,5,12");
         search.add(searchField);
-        header.add(title, BorderLayout.WEST);
+        header.add(titles, BorderLayout.WEST);
         header.add(search, BorderLayout.EAST);
         return header;
     }
 
     private static JPanel buildFooter(JButton close) {
-        JPanel footer = new JPanel(new BorderLayout(12, 0));
-        JLabel hint = new JLabel("Save the selected gates, or the whole board when nothing is selected.");
-        hint.setForeground(GatePainter.TEXT_DIM);
-        hint.setFont(hint.getFont().deriveFont(Font.PLAIN, SMALL_FONT_SIZE));
+        JPanel footer = Ui.clear(new BorderLayout(12, 0));
+        JLabel hint = Ui.dim("Save the selected gates, or the whole board when nothing is selected.", SMALL_FONT_SIZE);
         footer.add(hint, BorderLayout.WEST);
         footer.add(close, BorderLayout.EAST);
         return footer;
@@ -226,36 +230,36 @@ public final class SchematicsDialog extends JDialog {
     }
 
     private static void styleStatus(JLabel status) {
-        status.setForeground(GatePainter.TEXT_DIM);
-        status.setFont(status.getFont().deriveFont(Font.PLAIN, SMALL_FONT_SIZE));
+        Ui.foreground(status, ThemePalette::textDim);
+        status.setFont(status.getFont().deriveFont(Font.BOLD, SMALL_FONT_SIZE));
     }
 
     private JPanel buildSavedTab() {
-        JButton saveSelection = new JButton("Save Schematic...");
+        JButton saveSelection = Ui.secondary("+  Save Schematic...");
         saveSelection.addActionListener(e -> saveSelection());
-        JButton refresh = new JButton("Refresh");
+        JButton refresh = Ui.ghost("↻  Refresh");
         refresh.addActionListener(e -> refreshSaved());
         return buildListTab(savedList, savedStatus,
                 saveSelection, savedCopy, savedPublish, savedDelete, refresh);
     }
 
     private JPanel buildOnlineTab() {
-        JButton refresh = new JButton("Refresh");
+        JButton refresh = Ui.ghost("↻  Refresh");
         refresh.addActionListener(e -> refreshOnline(true));
         return buildListTab(onlineList, onlineStatus, onlineCopy, refresh);
     }
 
     /** A tab with a status line on top, the scrolling list in the middle and buttons below. */
     private static JPanel buildListTab(JList<SchematicSummary> list, JLabel status, JButton... buttons) {
-        JPanel panel = new JPanel(new BorderLayout(8, 8));
+        JPanel panel = Ui.clear(new BorderLayout(8, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(10, 6, 6, 6));
 
         JScrollPane scroll = new JScrollPane(list);
-        scroll.setBorder(BorderFactory.createLineBorder(GatePainter.BORDER));
+        ThemeManager.style(scroll, sp -> sp.setBorder(BorderFactory.createLineBorder(ThemeManager.palette().border())));
         panel.add(status, BorderLayout.NORTH);
         panel.add(scroll, BorderLayout.CENTER);
 
-        JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        JPanel buttonRow = Ui.clear(new FlowLayout(FlowLayout.LEFT, 6, 0));
         for (JButton button : buttons) {
             buttonRow.add(button);
         }
@@ -524,12 +528,12 @@ public final class SchematicsDialog extends JDialog {
     // ---------------------------------------------------------------- helpers
 
     private static void setStatus(JLabel status, String text) {
-        status.setForeground(GatePainter.TEXT_DIM);
+        Ui.foreground(status, ThemePalette::textDim);
         status.setText(text);
     }
 
     private static void setErrorStatus(JLabel status, String text) {
-        status.setForeground(ERROR);
+        Ui.foreground(status, ThemePalette::error);
         status.setText(text);
     }
 
@@ -617,7 +621,7 @@ public final class SchematicsDialog extends JDialog {
                     text += "   (local)";
                 }
                 setText(text);
-                setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+                setBorder(BorderFactory.createEmptyBorder(8, 12, 8, 12));
             }
             return this;
         }

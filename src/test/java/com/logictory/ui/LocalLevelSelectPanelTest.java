@@ -37,13 +37,14 @@ class LocalLevelSelectPanelTest {
             LocalLevelSelectPanel panel = newPanel(newProgress());
 
             JTabbedPane tabs = find(panel, JTabbedPane.class, "category-tabs");
-            assertEquals(3, tabs.getTabCount());
+            assertEquals(4, tabs.getTabCount());
             assertEquals("Basic  0/30", tabs.getTitleAt(0));
-            assertEquals("Combination  0/30", tabs.getTitleAt(1));
-            assertEquals("Challenges  0/30", tabs.getTitleAt(2));
+            assertEquals("Intermediate  0/30", tabs.getTitleAt(1));
+            assertEquals("Combination  0/30", tabs.getTitleAt(2));
+            assertEquals("Challenges  0/30", tabs.getTitleAt(3));
 
             List<JButton> tiles = levelTiles(panel);
-            assertEquals(90, tiles.size());
+            assertEquals(120, tiles.size());
             assertEquals("level-BASIC.1", tiles.getFirst().getName());
         });
     }
@@ -56,6 +57,8 @@ class LocalLevelSelectPanelTest {
 
             assertTrue(button(panel, "level-BASIC.1").isEnabled());
             assertFalse(button(panel, "level-BASIC.2").isEnabled());
+            assertTrue(button(panel, "level-INTERMEDIATE.1").isEnabled());
+            assertFalse(button(panel, "level-INTERMEDIATE.2").isEnabled());
             assertTrue(button(panel, "level-COMBINATION.1").isEnabled());
             assertTrue(button(panel, "level-CHALLENGES.1").isEnabled());
             assertFalse(button(panel, "level-COMBINATION.2").isEnabled());

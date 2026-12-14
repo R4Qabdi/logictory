@@ -1,6 +1,7 @@
 package com.logictory.prefs;
 
 import com.logictory.ui.freeplay.WireStyle;
+import com.logictory.ui.theme.ThemeMode;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -20,6 +21,7 @@ public final class PreferencesStore {
     private static final String SHOW_GRID = "showGrid";
     private static final String SNAP_TO_GRID = "snapToGrid";
     private static final String UI_SCALE_PERCENT = "uiScalePercent";
+    private static final String THEME = "theme";
 
     private static final String FILE_COMMENT = "Logictory preferences";
 
@@ -52,7 +54,8 @@ public final class PreferencesStore {
                 booleanValue(properties, SHOW_GRID, defaults.showGrid()),
                 booleanValue(properties, SNAP_TO_GRID, defaults.snapToGrid()),
                 // Out-of-range values are clamped by the AppPreferences constructor.
-                intValue(properties, UI_SCALE_PERCENT, defaults.uiScalePercent()));
+                intValue(properties, UI_SCALE_PERCENT, defaults.uiScalePercent()),
+                enumValue(properties, THEME, ThemeMode.class, defaults.theme()));
     }
 
     /** Writes the preferences, creating the parent directory if needed. */
@@ -66,6 +69,7 @@ public final class PreferencesStore {
         properties.setProperty(SHOW_GRID, Boolean.toString(preferences.showGrid()));
         properties.setProperty(SNAP_TO_GRID, Boolean.toString(preferences.snapToGrid()));
         properties.setProperty(UI_SCALE_PERCENT, Integer.toString(preferences.uiScalePercent()));
+        properties.setProperty(THEME, preferences.theme().name());
         try (OutputStream out = Files.newOutputStream(file)) {
             properties.store(out, FILE_COMMENT);
         }
@@ -79,6 +83,19 @@ public final class PreferencesStore {
         }
         try {
             return WireStyle.valueOf(value);
+        } catch (IllegalArgumentException e) {
+            return fallback;
+        }
+    }
+
+    /** Parses a stored enum constant name (case-sensitive), falling back on anything unknown. */
+    private static <E extends Enum<E>> E enumValue(Properties properties, String key, Class<E> type, E fallback) {
+        String value = properties.getProperty(key);
+        if (value == null) {
+            return fallback;
+        }
+        try {
+            return Enum.valueOf(type, value);
         } catch (IllegalArgumentException e) {
             return fallback;
         }

@@ -118,6 +118,13 @@ final class UndoHistory {
         return step(redoStack, undoStack);
     }
 
+    /** Forgets every undo and redo step, e.g. when a level starts so undo cannot reach a previous board. */
+    void clear() {
+        undoStack.clear();
+        redoStack.clear();
+        pending = null;
+    }
+
     private CircuitState step(Deque<CircuitState> from, Deque<CircuitState> to) {
         if (from.isEmpty()) {
             return null;

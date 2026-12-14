@@ -67,6 +67,7 @@ class LevelPlayPanelTest {
             panel.applyPreferences(next);
 
             assertFalse(LevelPlayPanel.allowsOnlineSchematics(LevelCategory.BASIC));
+            assertFalse(LevelPlayPanel.allowsOnlineSchematics(LevelCategory.INTERMEDIATE));
             assertFalse(LevelPlayPanel.allowsOnlineSchematics(LevelCategory.COMBINATION));
             assertTrue(LevelPlayPanel.allowsOnlineSchematics(LevelCategory.CHALLENGES));
         });

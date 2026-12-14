@@ -1,38 +1,75 @@
 package com.logictory.ui;
 
+import com.logictory.ui.theme.ThemeManager;
+
 import java.awt.Color;
 
 /**
- * Shared colorful pastel design system for panels, controls, and status surfaces.
+ * Shorthand for the current theme's pastel colours (see {@link ThemeManager}).
  *
- * <p>Each hue comes as a light fill (e.g. {@link #MINT}) for backgrounds and a
- * darker companion (e.g. {@link #MINT_DARK}) for text, accents and borders drawn
- * on top of light surfaces.
+ * <p>Each hue comes as a light fill (e.g. {@link #mint()}) for backgrounds and a
+ * stronger companion (e.g. {@link #mintDark()}) for text, accents and borders drawn
+ * on top of light surfaces. Values change with the theme, so read them when painting
+ * or from a {@link ThemeManager#style styler}, never cache them in static fields.</p>
  */
 public final class PastelPalette {
-    /** Warm off-white used for cards, tiles and side panels. */
-    public static final Color CREAM = new Color(0xfffdf8);
-
-    // Light fills, each paired with a darker accent of the same hue.
-    public static final Color LAVENDER = new Color(0xe8e1f1);
-    public static final Color LAVENDER_DARK = new Color(0x9f91ad);
-    public static final Color MINT = new Color(0xdceee5);
-    public static final Color MINT_DARK = new Color(0x74a98e);
-    public static final Color PEACH = new Color(0xf7dfca);
-    public static final Color PEACH_DARK = new Color(0xb77e58);
-    public static final Color ROSE = new Color(0xf3dedf);
-    public static final Color ROSE_DARK = new Color(0xb56f78);
-    public static final Color SKY = new Color(0xdcecf4);
-    public static final Color SKY_DARK = new Color(0x668fa3);
-
-    /** Primary text color. */
-    public static final Color TEXT = new Color(0x574f63);
-    /** Secondary / hint text color. */
-    public static final Color TEXT_DIM = new Color(0x81778e);
-    /** Hairline borders and dividers. */
-    public static final Color BORDER = new Color(0xd7cde2);
-
-    /** Constants holder; not instantiable. */
     private PastelPalette() {
+    }
+
+    /** Card, tile and side-panel surface. */
+    public static Color cream() {
+        return ThemeManager.palette().surface();
+    }
+
+    public static Color lavender() {
+        return ThemeManager.palette().lavender();
+    }
+
+    public static Color lavenderDark() {
+        return ThemeManager.palette().lavenderStrong();
+    }
+
+    public static Color mint() {
+        return ThemeManager.palette().mint();
+    }
+
+    public static Color mintDark() {
+        return ThemeManager.palette().mintStrong();
+    }
+
+    public static Color peach() {
+        return ThemeManager.palette().peach();
+    }
+
+    public static Color peachDark() {
+        return ThemeManager.palette().peachStrong();
+    }
+
+    public static Color rose() {
+        return ThemeManager.palette().rose();
+    }
+
+    public static Color roseDark() {
+        return ThemeManager.palette().roseStrong();
+    }
+
+    public static Color sky() {
+        return ThemeManager.palette().sky();
+    }
+
+    public static Color skyDark() {
+        return ThemeManager.palette().skyStrong();
+    }
+
+    public static Color text() {
+        return ThemeManager.palette().text();
+    }
+
+    public static Color textDim() {
+        return ThemeManager.palette().textDim();
+    }
+
+    public static Color border() {
+        return ThemeManager.palette().border();
     }
 }

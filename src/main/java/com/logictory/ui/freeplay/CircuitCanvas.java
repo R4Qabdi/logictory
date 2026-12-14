@@ -6,6 +6,7 @@ import com.logictory.game.CircuitState;
 import com.logictory.game.Gate;
 import com.logictory.game.GateType;
 import com.logictory.game.Wire;
+import com.logictory.level.GateLimits;
 import com.logictory.prefs.AppPreferences;
 
 import javax.swing.AbstractAction;
@@ -135,7 +136,6 @@ public final class CircuitCanvas extends JPanel {
     private static final double WIRE_WIDTH = 2.4;
     private static final float SELECTED_WIRE_SCALE = 1.5f;
     /** Translucent accent fill of the selection marquee. */
-    private static final Color MARQUEE_FILL = new Color(0xff, 0xb4, 0x54, 36);
     private static final double MARQUEE_STROKE = 1.2;
     private static final float[] MARQUEE_DASH = {6, 4};
     private static final double WIRING_PREVIEW_STROKE = 2.0;
@@ -226,8 +226,19 @@ public final class CircuitCanvas extends JPanel {
 
     /** Copied gates and the wires between them (gate ids refer to the copied gates), or {@code null}. */
     private CircuitState clipboard;
+
+    // ================================================================ fixed level pins
+
+    /**
+     * Gates a level fixes on the board (its INPUT and OUTPUT gates), by id, with the name
+     * shown under each. They can be moved and wired but not deleted, cut or copied. While any
+     * are set, pasting also drops INPUT/OUTPUT gates so no extra pins can be added.
+     */
+    private Map<Integer, String> fixedGates = Map.of();
     /** Number of cursor-less pastes since the last copy; each one is offset a bit further. */
     private int pasteSerial;
+    /** Which gates may be placed, and how many; enforced on palette drops and pastes. */
+    private GateLimits gateLimits = GateLimits.none();
 
     // ================================================================ construction and lifecycle
 
@@ -239,7 +250,7 @@ public final class CircuitCanvas extends JPanel {
         this.circuit = circuit;
         this.router = new WireRouter(circuit);
         this.history = new UndoHistory(circuit);
-        setBackground(GatePainter.BG);
+        com.logictory.ui.theme.ThemeManager.style(this, c -> c.setBackground(GatePainter.bg()));
         setOpaque(true);
         setFocusable(true);
         installMouseListeners();
@@ -388,9 +399,54 @@ public final class CircuitCanvas extends JPanel {
         return !selectedGates.isEmpty() || !selectedWires.isEmpty();
     }
 
-    /** Returns whether at least one gate is selected (only gates can be copied). */
+    /** Returns whether at least one copyable gate is selected (only gates can be copied; fixed pins cannot). */
     public boolean hasGateSelection() {
-        return !selectedGates.isEmpty();
+        return selectedGates.stream().anyMatch(gate -> !isFixed(gate));
+    }
+
+    /**
+     * Marks gates as fixed level pins (see {@link #fixedGates}) and sets the labels drawn
+     * under them. Pass an empty map to lift the restriction.
+     */
+    public void setFixedGates(Map<Integer, String> labelsById) {
+        fixedGates = Map.copyOf(labelsById);
+        updateStatus();
+        repaint();
+    }
+
+    /** Whether {@code gate} is a fixed level pin. */
+    public boolean isFixed(Gate gate) {
+        return fixedGates.containsKey(gate.id());
+    }
+
+    /** Sets the gate limits enforced when gates are dropped or pasted ({@link GateLimits#none()} lifts them). */
+    public void setGateLimits(GateLimits limits) {
+        gateLimits = limits == null ? GateLimits.none() : limits;
+        editStateListener.run();
+    }
+
+    /** Whether the current gate limits allow {@code type} at all. */
+    public boolean allowsGate(GateType type) {
+        return gateLimits.allows(type);
+    }
+
+    /** How many more gates of {@code type} may be placed, or {@link Integer#MAX_VALUE} if unlimited. */
+    public int remainingGates(GateType type) {
+        return gateLimits.remaining(type, GateLimits.count(circuit).getOrDefault(type, 0));
+    }
+
+    /** Explains in the status bar why a gate cannot be added. */
+    private void reportLimit(GateType type) {
+        Integer max = gateLimits.limit(type);
+        statusSink.accept(max == null || max == 0
+                ? type.displayName() + " gates are not allowed in this level."
+                : "No " + type.displayName() + " gates left: this level allows " + max + ".");
+    }
+
+    /** Forgets the undo history so undo cannot step back past the current board (used when a level starts). */
+    public void clearHistory() {
+        history.clear();
+        updateStatus();
     }
 
     /** Returns whether the clipboard holds at least one gate. */
@@ -407,6 +463,10 @@ public final class CircuitCanvas extends JPanel {
      */
     public void beginPaletteDrag(GateType type, Point canvasPoint) {
         requestFocusInWindow();
+        if (remainingGates(type) <= 0) {
+            reportLimit(type);
+            return;
+        }
         ghostType = type;
         ghostPoint = gateOriginCenteredAt(screenToWorld(canvasPoint));
         repaint();
@@ -450,13 +510,24 @@ public final class CircuitCanvas extends JPanel {
 
     // ================================================================ editing commands
 
-    /** Removes every gate and wire. Undoable; does nothing on an empty board. */
+    /** Removes every gate and wire, except fixed level pins. Undoable; does nothing on an empty board. */
     public void clearBoard() {
         if (circuit.gates().isEmpty() && circuit.wires().isEmpty()) {
             return;
         }
         beginMutation();
-        circuit.clear();
+        if (fixedGates.isEmpty()) {
+            circuit.clear();
+        } else {
+            for (Wire wire : new ArrayList<>(circuit.wires())) {
+                circuit.disconnect(wire);
+            }
+            for (Gate gate : new ArrayList<>(circuit.gates())) {
+                if (!isFixed(gate)) {
+                    circuit.removeGate(gate);
+                }
+            }
+        }
         clearSelection();
         finishEdit();
     }
@@ -471,15 +542,27 @@ public final class CircuitCanvas extends JPanel {
         fitView();
     }
 
-    /** Deletes the selected gates (with their wires) and the selected wires. Undoable. */
+    /**
+     * Deletes the selected gates (with their wires) and the selected wires. Fixed level pins
+     * are skipped and stay selected. Undoable.
+     */
     public void deleteSelection() {
         if (!hasSelection()) {
             return;
         }
-        beginMutation();
-        List<Gate> gates = new ArrayList<>(selectedGates);
+        List<Gate> gates = new ArrayList<>();
+        List<Gate> kept = new ArrayList<>();
+        for (Gate gate : selectedGates) {
+            (isFixed(gate) ? kept : gates).add(gate);
+        }
         List<Wire> wires = new ArrayList<>(selectedWires);
+        if (gates.isEmpty() && wires.isEmpty()) {
+            statusSink.accept("The level's inputs and outputs can be moved, but not deleted.");
+            return;
+        }
+        beginMutation();
         clearSelection();
+        selectedGates.addAll(kept);
         for (Gate gate : gates) {
             circuit.removeGate(gate);
         }
@@ -569,6 +652,9 @@ public final class CircuitCanvas extends JPanel {
     public void copySelection() {
         CircuitState selected = selectedState();
         if (selected == null) {
+            if (!selectedGates.isEmpty()) {
+                statusSink.accept("The level's inputs and outputs can be moved, but not cut or copied.");
+            }
             return;
         }
         setClipboard(selected);
@@ -591,15 +677,23 @@ public final class CircuitCanvas extends JPanel {
      * highest selected id.
      */
     public CircuitState selectedState() {
-        if (selectedGates.isEmpty()) {
+        if (!hasGateSelection()) {
             return null;
         }
+        return snapshotOf(selectedGates::contains);
+    }
+
+    /**
+     * Snapshot of the gates matching {@code include} (never fixed level pins) and the wires
+     * between them. Gate ids are kept; {@code nextId} is one past the highest included id.
+     */
+    private CircuitState snapshotOf(java.util.function.Predicate<Gate> include) {
         List<CircuitState.GateState> gates = new ArrayList<>();
         Set<Integer> ids = new LinkedHashSet<>();
         int nextId = 1;
         // Iterate the circuit (not the selection) so the copy keeps the board's z-order.
         for (Gate gate : circuit.gates()) {
-            if (selectedGates.contains(gate)) {
+            if (include.test(gate) && !isFixed(gate)) {
                 gates.add(new CircuitState.GateState(
                         gate.id(), gate.type(), gate.x(), gate.y(), gate.output()));
                 ids.add(gate.id());
@@ -615,15 +709,22 @@ public final class CircuitCanvas extends JPanel {
         return new CircuitState(gates, wires, nextId);
     }
 
-    /** Returns what a new schematic should contain: the selection if there is one, else the whole board. */
+    /**
+     * Returns what a new schematic should contain: the selection if there is one, else the
+     * whole board. Fixed level pins are never included.
+     */
     public CircuitState schematicState() {
         CircuitState selected = selectedState();
-        return selected == null ? circuit.snapshot() : selected;
+        return selected == null ? snapshotOf(gate -> true) : selected;
     }
 
-    /** Copies the selected gates, then deletes the whole selection. */
+    /** Copies the selected gates, then deletes the selection (fixed level pins are left in place). */
     public void cutSelection() {
         if (!hasSelection()) {
+            return;
+        }
+        if (selectedWires.isEmpty() && !hasGateSelection()) {
+            statusSink.accept("The level's inputs and outputs can be moved, but not cut or copied.");
             return;
         }
         copySelection();
@@ -645,6 +746,9 @@ public final class CircuitCanvas extends JPanel {
      *               the original position shifted diagonally by a growing offset per paste
      */
     void pasteClipboardAt(Point2D cursor) {
+        if (!pasteFitsLimits()) {
+            return;
+        }
         beginMutation();
         clearSelection();
         double offsetX;
@@ -662,6 +766,11 @@ public final class CircuitCanvas extends JPanel {
         // New gates get new ids, so wires are re-targeted through old-id -> new-gate.
         Map<Integer, Gate> remapped = new HashMap<>();
         for (CircuitState.GateState gateState : clipboard.gates()) {
+            if (!fixedGates.isEmpty()
+                    && (gateState.type() == GateType.INPUT || gateState.type() == GateType.OUTPUT)) {
+                // Levels have a fixed set of pins; pasted INPUT/OUTPUT gates are dropped.
+                continue;
+            }
             Gate gate = circuit.addGate(gateState.type(),
                     snap(gateState.x() + offsetX), snap(gateState.y() + offsetY));
             gate.setOutput(gateState.output());
@@ -676,6 +785,33 @@ public final class CircuitCanvas extends JPanel {
             }
         }
         finishEdit();
+    }
+
+    /** Whether pasting the clipboard keeps every gate type within its limit; reports the first that does not. */
+    private boolean pasteFitsLimits() {
+        if (gateLimits.isEmpty()) {
+            return true;
+        }
+        Map<GateType, Integer> pasted = new HashMap<>();
+        for (CircuitState.GateState gateState : clipboard.gates()) {
+            pasted.merge(gateState.type(), 1, Integer::sum);
+        }
+        for (Map.Entry<GateType, Integer> entry : pasted.entrySet()) {
+            GateType type = entry.getKey();
+            if (type == GateType.INPUT || type == GateType.OUTPUT) {
+                continue;
+            }
+            int remaining = remainingGates(type);
+            if (entry.getValue() > remaining) {
+                Integer max = gateLimits.limit(type);
+                statusSink.accept(max == 0
+                        ? "Can't paste: " + type.displayName() + " gates are not allowed in this level."
+                        : "Can't paste: it has " + entry.getValue() + " " + type.displayName()
+                        + " gates but only " + remaining + " more fit (limit " + max + ").");
+                return false;
+            }
+        }
+        return true;
     }
 
     // ================================================================ view transform
@@ -1245,7 +1381,7 @@ public final class CircuitCanvas extends JPanel {
 
     private static Color gridColor(int worldCoordinate, boolean drawMinor) {
         return !drawMinor || worldCoordinate % MAJOR_GRID == 0
-                ? GatePainter.GRID_MAJOR : GatePainter.GRID_MINOR;
+                ? GatePainter.gridMajor() : GatePainter.gridMinor();
     }
 
     /** Draws every visible wire: accent if selected, otherwise coloured by its source's signal. */
@@ -1263,7 +1399,7 @@ public final class CircuitCanvas extends JPanel {
             Gate source = circuit.gate(wire.sourceId());
             boolean on = source != null && source.output();
             boolean selected = selectedWires.contains(wire);
-            g2.setColor(selected ? GatePainter.ACCENT : (on ? GatePainter.WIRE_ON : GatePainter.WIRE_OFF));
+            g2.setColor(selected ? GatePainter.accent() : (on ? GatePainter.wireOn() : GatePainter.wireOff()));
             g2.setStroke(selected ? highlighted : normal);
             g2.draw(path);
         }
@@ -1273,7 +1409,7 @@ public final class CircuitCanvas extends JPanel {
     private void paintGates(Graphics2D g2) {
         for (Gate gate : circuit.gates()) {
             if (isGateVisible(gate)) {
-                GatePainter.paintGate(g2, gate, selectedGates.contains(gate), zoom);
+                GatePainter.paintGate(g2, gate, selectedGates.contains(gate), zoom, fixedGates.get(gate.id()));
             }
         }
         for (Gate gate : circuit.gates()) {
@@ -1305,9 +1441,9 @@ public final class CircuitCanvas extends JPanel {
             return;
         }
         Rectangle2D area = marquee.area();
-        g2.setColor(MARQUEE_FILL);
+        g2.setColor(com.logictory.ui.theme.ThemeManager.palette().marquee());
         g2.fill(area);
-        g2.setColor(GatePainter.ACCENT);
+        g2.setColor(GatePainter.accent());
         g2.setStroke(dashedStroke(MARQUEE_STROKE, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, MARQUEE_DASH));
         g2.draw(area);
     }
@@ -1317,7 +1453,7 @@ public final class CircuitCanvas extends JPanel {
             return;
         }
         Path2D path = router.previewPath(wiringSource.outputPort(), wiringPoint);
-        g2.setColor(GatePainter.ACCENT);
+        g2.setColor(GatePainter.accent());
         g2.setStroke(dashedStroke(WIRING_PREVIEW_STROKE, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND,
                 WIRING_PREVIEW_DASH));
         g2.draw(path);

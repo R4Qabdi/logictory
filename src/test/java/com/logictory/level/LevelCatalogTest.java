@@ -17,7 +17,7 @@ class LevelCatalogTest {
 
     @Test
     void hasThirtySequentialLevelsInEachCategory() {
-        for (LevelCategory category : LevelCategory.values()) {
+        for (LevelCategory category : LevelCategory.campaign()) {
             List<Level> levels = LevelCatalog.levels(category);
             assertEquals(30, levels.size());
             for (int i = 0; i < levels.size(); i++) {
@@ -25,12 +25,12 @@ class LevelCatalogTest {
                 assertEquals(category, levels.get(i).category());
             }
         }
-        assertEquals(90, LevelCatalog.all().size());
+        assertEquals(120, LevelCatalog.all().size());
     }
 
     @Test
     void levelNamesAreUniqueWithinEachCategory() {
-        for (LevelCategory category : LevelCategory.values()) {
+        for (LevelCategory category : LevelCategory.campaign()) {
             Set<String> names = new HashSet<>();
             for (Level level : LevelCatalog.levels(category)) {
                 assertTrue(names.add(level.name()), "Duplicate level name: " + level.name());

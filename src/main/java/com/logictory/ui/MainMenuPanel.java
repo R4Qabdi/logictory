@@ -1,187 +1,341 @@
 package com.logictory.ui;
 
 import com.logictory.auth.UserSession;
+import com.logictory.ui.kit.GradientBackground;
+import com.logictory.ui.kit.RoundedCard;
+import com.logictory.ui.kit.Ui;
+import com.logictory.ui.theme.ThemeManager;
+import com.logictory.ui.theme.ThemeMode;
+import com.logictory.ui.theme.ThemePalette;
 
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
+import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Frame;
+import java.awt.GradientPaint;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
+import java.awt.RenderingHints;
 import java.util.function.Consumer;
 
 /**
- * Main menu content, embedded in the single application window. Shows the
- * title, the current sign-in state, and buttons that delegate navigation to
- * callbacks supplied by the owner (see {@link AppFrame}).
+ * Main menu: a centred card on a pastel gradient with the wordmark, the session chip
+ * and the navigation tiles (Campaign, Online Levels, Level Editor, Sandbox, Settings,
+ * Account, Exit). A quick Light/Dark toggle sits in the top-right corner.
  */
-public final class MainMenuPanel extends JPanel {
-    private static final Color SUBTITLE_COLOR = new Color(0x9aa0b0);
-    private static final Color GUEST_STATUS_COLOR = new Color(230, 165, 60);
-    private static final Color SIGNED_IN_STATUS_COLOR = new Color(95, 200, 120);
-    private static final float MENU_BUTTON_FONT_SIZE = 15f;
-    private static final int MENU_BUTTON_COUNT = 6;
-
-    private final Runnable onFreeplay;
-    private final Consumer<UserSession> onSessionChanged;
-    // Optional navigation callbacks; a null callback makes its button a no-op.
-    private final Runnable onLocalLevels;
-    private final Runnable onSavedSchematics;
-    private final Runnable onOnlineLevels;
-    private UserSession session;
-    private final JLabel userStatusLabel = new JLabel();
-    // Buttons whose text or tooltip depends on the session; see refreshSessionState().
-    private JButton onlineLevelsButton;
-    private JButton schematicsButton;
-    private JButton accountButton;
-
-    /** Creates a menu without campaign or schematics navigation. */
-    public MainMenuPanel(UserSession session, Runnable onFreeplay, Consumer<UserSession> onSessionChanged) {
-        this(session, onFreeplay, onSessionChanged, null, null);
-    }
-
-    /** Creates a menu without campaign navigation. */
-    public MainMenuPanel(UserSession session, Runnable onFreeplay, Consumer<UserSession> onSessionChanged,
-                         Runnable onSavedSchematics, Runnable onOnlineLevels) {
-        this(session, onFreeplay, onSessionChanged, null, onSavedSchematics, onOnlineLevels);
-    }
-
+public final class MainMenuPanel extends GradientBackground {
     /**
-     * Creates the full main menu.
+     * Navigation callbacks supplied by the owner (see {@link AppFrame}).
      *
-     * @param session           the session the app started with
-     * @param onFreeplay        opens the freeplay sandbox
-     * @param onSessionChanged  notified after the user signs in, registers or switches to guest
-     * @param onLocalLevels     opens the local campaign (nullable)
-     * @param onSavedSchematics opens the user's saved schematics (nullable)
-     * @param onOnlineLevels    opens community schematics (nullable)
+     * @param campaign       opens the local campaign
+     * @param onlineLevels   opens the community level browser
+     * @param levelEditor    opens the level editor
+     * @param sandbox        opens the freeplay sandbox
+     * @param settings       opens the settings dialog
+     * @param toggleTheme    switches between light and dark
+     * @param sessionChanged notified after the user signs in, registers, or logs out
      */
-    public MainMenuPanel(UserSession session, Runnable onFreeplay, Consumer<UserSession> onSessionChanged,
-                         Runnable onLocalLevels, Runnable onSavedSchematics, Runnable onOnlineLevels) {
+    public record Actions(Runnable campaign, Runnable onlineLevels, Runnable levelEditor, Runnable sandbox,
+                          Runnable settings, Runnable toggleTheme, Consumer<UserSession> sessionChanged) {
+    }
+
+    private static final int CARD_WIDTH = 600;
+
+    private final Actions actions;
+    private UserSession session;
+    private final Ui.Chip sessionChip = Ui.chip("", Ui.Hue.PEACH);
+    private MenuTile accountTile;
+
+    public MainMenuPanel(UserSession session, Actions actions) {
+        super(new BorderLayout());
         this.session = session;
-        this.onFreeplay = onFreeplay;
-        this.onSessionChanged = onSessionChanged;
-        this.onLocalLevels = onLocalLevels;
-        this.onSavedSchematics = onSavedSchematics;
-        this.onOnlineLevels = onOnlineLevels;
+        this.actions = actions;
+        setBorder(new EmptyBorder(16, 20, 20, 20));
 
-        // GridBagLayout with a single child and default constraints centers the
-        // fixed-size card in whatever space the window gives the menu.
-        setLayout(new GridBagLayout());
-        setBorder(new EmptyBorder(24, 24, 24, 24));
-
-        JPanel card = new JPanel(new BorderLayout(16, 16));
-        card.setPreferredSize(new Dimension(520, 500));
-        card.setBorder(new EmptyBorder(28, 40, 28, 40));
-        card.add(buildHeader(), BorderLayout.NORTH);
-        card.add(buildMenu(), BorderLayout.CENTER);
-
-        add(card);
+        add(buildTopBar(), BorderLayout.NORTH);
+        // GridBagLayout with a single child centres the card in the available space.
+        JPanel center = Ui.clear(new GridBagLayout());
+        center.add(buildCard());
+        add(center, BorderLayout.CENTER);
         refreshSessionState();
     }
 
-    /** Title, subtitle and session status, stacked in equal-height rows. */
+    private JPanel buildTopBar() {
+        JPanel bar = Ui.clear(new BorderLayout());
+        JButton theme = Ui.ghost(new JButton());
+        theme.setName("menu-theme-toggle");
+        theme.setFocusable(false);
+        ThemeManager.style(theme, b -> {
+            boolean dark = ThemeManager.mode() == ThemeMode.DARK;
+            b.setText(dark ? "☀  Light mode" : "☾  Dark mode");
+            b.setToolTipText("Switch to " + (dark ? "light" : "dark") + " mode");
+        });
+        theme.addActionListener(e -> actions.toggleTheme().run());
+        bar.add(theme, BorderLayout.EAST);
+        return bar;
+    }
+
+    private JComponent buildCard() {
+        RoundedCard card = new RoundedCard(new BorderLayout(0, 22));
+        card.padding(30, 34, 26, 34);
+        card.add(buildHeader(), BorderLayout.NORTH);
+        card.add(buildMenu(), BorderLayout.CENTER);
+        card.add(buildFooter(), BorderLayout.SOUTH);
+        // Fixed (scaled) width; the height follows the content.
+        JPanel sized = new JPanel(new BorderLayout()) {
+            @Override
+            public Dimension getPreferredSize() {
+                Dimension d = card.getPreferredSize();
+                return new Dimension(UiScale.px(CARD_WIDTH, UiScale.currentScalePercent()), d.height);
+            }
+        };
+        sized.setOpaque(false);
+        sized.add(card);
+        return sized;
+    }
+
+    /** Logo mark, wordmark, tagline and session chip. */
     private JPanel buildHeader() {
-        JPanel header = new JPanel(new GridLayout(3, 1, 4, 4));
+        JPanel header = Ui.clear(new BorderLayout(18, 0));
+        header.add(new LogoMark(), BorderLayout.WEST);
 
-        JLabel title = new JLabel("LOGICTORY", SwingConstants.CENTER);
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 34f));
-
-        JLabel subtitle = new JLabel("Educational Logic Gate Tower Defense", SwingConstants.CENTER);
-        subtitle.setFont(subtitle.getFont().deriveFont(Font.PLAIN, 14f));
-        subtitle.setForeground(SUBTITLE_COLOR);
-
-        userStatusLabel.setHorizontalAlignment(SwingConstants.CENTER);
-        userStatusLabel.setFont(userStatusLabel.getFont().deriveFont(Font.BOLD, 12f));
-
-        header.add(title);
-        header.add(subtitle);
-        header.add(userStatusLabel);
+        JPanel text = Ui.clear(new BorderLayout(0, 4));
+        JLabel title = Ui.title("LOGICTORY", 34f);
+        title.setName("menu-title");
+        JLabel subtitle = Ui.dim("Wire logic gates, crack goal tables, share your own puzzles.", 13f);
+        JPanel chipRow = Ui.clear(new FlowLayout(FlowLayout.LEFT, 0, 4));
+        sessionChip.setName("menu-session");
+        chipRow.add(sessionChip);
+        text.add(title, BorderLayout.NORTH);
+        text.add(subtitle, BorderLayout.CENTER);
+        text.add(chipRow, BorderLayout.SOUTH);
+        header.add(text, BorderLayout.CENTER);
         return header;
     }
 
-    /** The column of menu buttons; the two play modes are bold, the rest plain. */
+    /** Two feature tiles on top, a 2x2 grid of smaller tiles below. */
     private JPanel buildMenu() {
-        JPanel menuPanel = new JPanel(new GridLayout(MENU_BUTTON_COUNT, 1, 10, 10));
+        JPanel menu = Ui.clear(new BorderLayout(0, 12));
 
-        JButton playLocalButton = menuButton("Play Local Campaign", true, () -> runIfPresent(onLocalLevels));
-        JButton freeplayButton = menuButton("Freeplay (Sandbox)", true, onFreeplay);
-        onlineLevelsButton = menuButton("Online Schematics", false, () -> runIfPresent(onOnlineLevels));
-        schematicsButton = menuButton("My Schematics (Upload / Save)", false,
-                () -> runIfPresent(onSavedSchematics));
-        // Text is set by refreshSessionState() since it depends on guest vs signed-in.
-        accountButton = menuButton("", false, this::switchAccount);
-        JButton exitButton = menuButton("Exit", false, () -> System.exit(0));
+        JPanel featured = Ui.clear(new GridLayout(1, 2, 12, 0));
+        featured.add(new MenuTile("menu-campaign", "▶", "Campaign",
+                "120 levels across 4 chapters", Ui.Hue.LAVENDER, true, actions.campaign()));
+        featured.add(new MenuTile("menu-online-levels", "◎", "Online Levels",
+                "Play puzzles from the community", Ui.Hue.SKY, true, actions.onlineLevels()));
 
-        menuPanel.add(playLocalButton);
-        menuPanel.add(freeplayButton);
-        menuPanel.add(onlineLevelsButton);
-        menuPanel.add(schematicsButton);
-        menuPanel.add(accountButton);
-        menuPanel.add(exitButton);
-        return menuPanel;
+        JPanel grid = Ui.clear(new GridLayout(2, 2, 12, 12));
+        grid.add(new MenuTile("menu-level-editor", "✎", "Level Editor",
+                "Design and upload a level", Ui.Hue.MINT, false, actions.levelEditor()));
+        grid.add(new MenuTile("menu-sandbox", "◇", "Sandbox",
+                "Free building and schematics", Ui.Hue.PEACH, false, actions.sandbox()));
+        grid.add(new MenuTile("menu-settings", "⚙", "Settings",
+                "Theme, scale and board", Ui.Hue.LAVENDER, false, actions.settings()));
+        accountTile = new MenuTile("menu-account", "☺", "", "", Ui.Hue.ROSE, false, this::switchAccount);
+        grid.add(accountTile);
+
+        menu.add(featured, BorderLayout.NORTH);
+        menu.add(grid, BorderLayout.CENTER);
+        return menu;
     }
 
-    /** Creates a menu button at the menu font size, optionally bold, running {@code action} on click. */
-    private static JButton menuButton(String text, boolean bold, Runnable action) {
-        JButton button = new JButton(text);
-        Font base = button.getFont();
-        button.setFont(bold
-                ? base.deriveFont(Font.BOLD, MENU_BUTTON_FONT_SIZE)
-                : base.deriveFont(MENU_BUTTON_FONT_SIZE));
-        button.addActionListener(e -> action.run());
-        return button;
+    private JPanel buildFooter() {
+        JPanel footer = Ui.clear(new BorderLayout());
+        footer.add(Ui.dim("v1.0  ·  Made with Java Swing", 11f), BorderLayout.WEST);
+        JButton exit = Ui.ghost("Exit");
+        exit.setName("menu-exit");
+        exit.setFocusable(false);
+        exit.addActionListener(e -> System.exit(0));
+        footer.add(exit, BorderLayout.EAST);
+        return footer;
     }
 
-    private static void runIfPresent(Runnable action) {
-        if (action != null) {
-            action.run();
-        }
-    }
-
-    /** Updates the status line, account button and tooltips for the current session. */
+    /** Updates the session chip and account tile for the current session. */
     private void refreshSessionState() {
-        boolean isGuest = session.isGuest();
-        if (isGuest) {
-            userStatusLabel.setText("Guest Mode (Online features disabled)");
-            userStatusLabel.setForeground(GUEST_STATUS_COLOR);
-            accountButton.setText("Sign In / Register");
+        if (session.isGuest()) {
+            sessionChip.setText("●  Playing as guest");
+            sessionChip.setHue(Ui.Hue.PEACH);
+            accountTile.setTexts("Sign In", "Log in or create an account");
         } else {
-            userStatusLabel.setText("Signed in as: " + session.getUsername());
-            userStatusLabel.setForeground(SIGNED_IN_STATUS_COLOR);
-            accountButton.setText("Logout");
+            sessionChip.setText("●  Signed in as " + session.getUsername());
+            sessionChip.setHue(Ui.Hue.MINT);
+            accountTile.setTexts("Log Out", "Signed in as " + session.getUsername());
         }
+    }
 
-        // Guests can still browse community circuits and manage local schematics;
-        // only publishing and database-backed saves require an account.
-        onlineLevelsButton.setEnabled(true);
-        schematicsButton.setEnabled(true);
-        onlineLevelsButton.setToolTipText(isGuest
-                ? "Browse community schematics; sign in to publish."
-                : "Browse and copy community schematics.");
-        schematicsButton.setToolTipText(isGuest
-                ? "Manage local schematics; sign in to save to your account."
-                : "Manage and publish your schematics.");
+    /** Visible for tests: the account tile's current title. */
+    String accountTitle() {
+        return accountTile.title();
+    }
+
+    /** Updates the panel after the session was changed elsewhere (e.g. signing in from the editor). */
+    public void setSession(UserSession session) {
+        this.session = session;
+        refreshSessionState();
     }
 
     /**
-     * Opens the login dialog (used for both "Sign In" and "Logout"). The current
-     * session is kept if the user dismisses the dialog with Exit or the close box.
+     * Signing in opens the login dialog; logging out returns to guest mode. The current
+     * session is kept if the user cancels the dialog.
      */
     private void switchAccount() {
-        Frame owner = SwingUtilities.getWindowAncestor(this) instanceof Frame frame ? frame : null;
-        UserSession newSession = new LoginDialog(owner).showDialog();
+        UserSession newSession;
+        if (session.isGuest()) {
+            Frame owner = SwingUtilities.getWindowAncestor(this) instanceof Frame frame ? frame : null;
+            newSession = new LoginDialog(owner).showDialog();
+        } else {
+            newSession = UserSession.guest();
+        }
         if (newSession != null) {
-            this.session = newSession;
-            onSessionChanged.accept(newSession);
-            refreshSessionState();
+            setSession(newSession);
+            actions.sessionChanged().accept(newSession);
+        }
+    }
+
+    // ------------------------------------------------------------ components
+
+    /** A rounded, hue-tinted navigation tile with an icon disc, a title and a caption. */
+    private static final class MenuTile extends JButton {
+        private static final int ARC = 20;
+        private final Ui.Hue hue;
+        private final boolean featured;
+        private final String icon;
+        private final JLabel title;
+        private final JLabel caption;
+
+        MenuTile(String name, String icon, String titleText, String captionText, Ui.Hue hue, boolean featured,
+                 Runnable action) {
+            this.hue = hue;
+            this.featured = featured;
+            this.icon = icon;
+            setName(name);
+            setFocusable(false);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setRolloverEnabled(true);
+            setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+            int iconSpace = featured ? 62 : 50;
+            setBorder(new EmptyBorder(featured ? 18 : 12, iconSpace, featured ? 18 : 12, 12));
+            setLayout(new BorderLayout(0, 2));
+
+            title = new JLabel(titleText);
+            title.setFont(title.getFont().deriveFont(Font.BOLD, featured ? 17f : 14f));
+            caption = new JLabel(captionText);
+            caption.setFont(caption.getFont().deriveFont(Font.PLAIN, 11.5f));
+            caption.setVerticalAlignment(SwingConstants.TOP);
+            add(title, BorderLayout.NORTH);
+            add(caption, BorderLayout.CENTER);
+            getAccessibleContext().setAccessibleName(titleText);
+            addActionListener(e -> {
+                if (action != null) {
+                    action.run();
+                }
+            });
+        }
+
+        void setTexts(String titleText, String captionText) {
+            title.setText(titleText);
+            caption.setText(captionText);
+            getAccessibleContext().setAccessibleName(titleText);
+        }
+
+        /** The tile's title, for tests. */
+        String title() {
+            return title.getText();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            ThemePalette p = ThemeManager.palette();
+            boolean hover = getModel().isRollover();
+            boolean pressed = getModel().isPressed();
+            Color soft = hue.soft();
+            Color strong = hue.strong();
+            Color fill = featured ? soft : (hover ? soft : p.surfaceAlt());
+            if (featured && hover) {
+                fill = ThemePalette.mix(soft, strong, 0.12);
+            }
+            if (pressed) {
+                fill = ThemePalette.mix(soft, strong, 0.22);
+            }
+            g2.setColor(fill);
+            g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, ARC, ARC);
+            g2.setStroke(new BasicStroke(hover ? 1.6f : 1f));
+            g2.setColor(hover ? strong : ThemePalette.mix(p.border(), soft, 0.4));
+            g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, ARC, ARC);
+
+            int disc = featured ? 40 : 32;
+            int discX = featured ? 14 : 10;
+            int discY = (getHeight() - disc) / 2;
+            g2.setColor(featured ? strong : soft);
+            g2.fillOval(discX, discY, disc, disc);
+            g2.setFont(getFont().deriveFont(Font.BOLD, featured ? 18f : 15f));
+            FontMetrics fm = g2.getFontMetrics();
+            g2.setColor(featured ? p.onAccent() : strong);
+            g2.drawString(icon, discX + (disc - fm.stringWidth(icon)) / 2,
+                    discY + (disc - fm.getHeight()) / 2 + fm.getAscent());
+            g2.dispose();
+
+            title.setForeground(p.text());
+            caption.setForeground(p.textDim());
+            super.paintComponent(g);
+        }
+    }
+
+    /** Small logo: a gradient rounded square holding a stylised AND gate. */
+    private static final class LogoMark extends JComponent {
+        LogoMark() {
+            setPreferredSize(new Dimension(76, 76));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            ThemePalette p = ThemeManager.palette();
+            int size = Math.min(getWidth(), getHeight()) - 4;
+            int x = (getWidth() - size) / 2;
+            int y = (getHeight() - size) / 2;
+            g2.setPaint(new GradientPaint(x, y, p.lavenderStrong(), x + size, y + size, p.skyStrong()));
+            g2.fillRoundRect(x, y, size, size, 24, 24);
+
+            // AND gate silhouette.
+            float s = size / 76f;
+            g2.setColor(p.onAccent());
+            g2.setStroke(new BasicStroke(4f * s, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            int gx = x + Math.round(24 * s);
+            int gy = y + Math.round(22 * s);
+            int gw = Math.round(18 * s);
+            int gh = Math.round(32 * s);
+            g2.drawLine(gx, gy, gx + gw, gy);
+            g2.drawLine(gx, gy + gh, gx + gw, gy + gh);
+            g2.drawLine(gx, gy, gx, gy + gh);
+            g2.drawArc(gx + gw - gh / 2, gy, gh, gh, -90, 180);
+            // Pins.
+            g2.drawLine(gx - Math.round(10 * s), gy + Math.round(9 * s), gx, gy + Math.round(9 * s));
+            g2.drawLine(gx - Math.round(10 * s), gy + gh - Math.round(9 * s), gx, gy + gh - Math.round(9 * s));
+            g2.drawLine(gx + gw + gh / 2, gy + gh / 2, gx + gw + gh / 2 + Math.round(9 * s), gy + gh / 2);
+            g2.setColor(p.mint());
+            int dot = Math.round(8 * s);
+            g2.fillOval(gx + gw + gh / 2 + Math.round(9 * s) - dot / 2, gy + gh / 2 - dot / 2, dot, dot);
+            g2.dispose();
         }
     }
 }

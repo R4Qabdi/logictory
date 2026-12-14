@@ -41,7 +41,7 @@ class LevelCheckerTest {
                 List.of(input.id()), List.of(output.id()));
 
         assertFalse(result.solved());
-        assertEquals(1, result.failedMask());
+        assertEquals(1, result.failedRow());
         assertTrue(result.message().contains("Row 2"), result.message());
         assertFalse(circuit.gate(input.id()).output());
     }
@@ -76,6 +76,38 @@ class LevelCheckerTest {
 
         assertFalse(result.solved());
         assertTrue(result.message().contains("missing"), result.message());
-        assertEquals(-1, result.failedMask());
+        assertEquals(-1, result.failedRow());
+    }
+
+    @Test
+    void customLevelsOnlyCheckTheirListedRows() {
+        // Only A=1,B=1 -> 1 and A=0,B=1 -> 0 are listed, so a plain wire from A passes
+        // even though it is not an AND gate.
+        Level partial = new Level(LevelCategory.CUSTOM, 0, "Partial", "", List.of("A", "B"), List.of("Y"),
+                List.of(new GoalRow(0b11, 1), new GoalRow(0b01, 0)));
+        Circuit circuit = new Circuit();
+        circuit.restore(LevelBoard.startingState(partial));
+        circuit.connect(1, 3, 0);
+
+        LevelChecker.Result result = LevelChecker.check(circuit, partial,
+                LevelBoard.inputIds(partial), LevelBoard.outputIds(partial));
+
+        assertTrue(result.solved(), result.message());
+    }
+
+    @Test
+    void failedRowIsTheDisplayIndexNotTheInputMask() {
+        Level reversed = new Level(LevelCategory.CUSTOM, 0, "Reversed", "", List.of("A"), List.of("Y"),
+                List.of(new GoalRow(1, 1), new GoalRow(0, 1)));
+        Circuit circuit = new Circuit();
+        circuit.restore(LevelBoard.startingState(reversed));
+        circuit.connect(1, 2, 0);
+
+        LevelChecker.Result result = LevelChecker.check(circuit, reversed,
+                LevelBoard.inputIds(reversed), LevelBoard.outputIds(reversed));
+
+        assertFalse(result.solved());
+        assertEquals(1, result.failedRow());
+        assertTrue(result.message().startsWith("Row 2 (A=0)"), result.message());
     }
 }

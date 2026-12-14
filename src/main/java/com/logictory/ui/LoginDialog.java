@@ -1,42 +1,41 @@
 package com.logictory.ui;
 
+import com.formdev.flatlaf.FlatClientProperties;
 import com.logictory.auth.AuthService;
 import com.logictory.auth.UserSession;
+import com.logictory.ui.kit.GradientBackground;
+import com.logictory.ui.kit.RoundedCard;
+import com.logictory.ui.kit.Ui;
+import com.logictory.ui.theme.ThemePalette;
 
-import javax.swing.BorderFactory;
 import javax.swing.JButton;
-import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
+import javax.swing.border.EmptyBorder;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Font;
 import java.awt.Frame;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
 import java.awt.GridLayout;
-import java.awt.Insets;
 import java.sql.SQLException;
 
 /**
- * Modal sign-in dialog offering login, registration, guest play, or exit.
+ * Modal sign-in dialog offering login, registration, or guest play.
  * Use {@link #showDialog()} to block until the user chooses; it returns the
- * resulting session, or {@code null} if the user chose Exit or closed the dialog.
+ * resulting session, or {@code null} if the user cancelled or closed the dialog.
  */
 public class LoginDialog extends JDialog {
-    private static final int FIELD_COLUMNS = 18;
-    private static final Color ERROR_COLOR = new Color(220, 90, 90);
+    private static final int FIELD_COLUMNS = 20;
     /** Non-empty placeholder so the status row keeps its height before any message is shown. */
     private static final String EMPTY_STATUS = " ";
 
     private final AuthService authService = new AuthService();
     private final JTextField usernameField = new JTextField(FIELD_COLUMNS);
     private final JPasswordField passwordField = new JPasswordField(FIELD_COLUMNS);
-    private final JLabel statusLabel = new JLabel(EMPTY_STATUS);
+    private final JLabel statusLabel = new JLabel(EMPTY_STATUS, SwingConstants.CENTER);
     /** The chosen session; stays {@code null} unless a login, registration or guest choice succeeds. */
     private UserSession session;
 
@@ -49,65 +48,73 @@ public class LoginDialog extends JDialog {
         // Pack once so components have real sizes to use as scaling baselines,
         // then pack again to fit the scaled result.
         pack();
-        UiScale.apply(this, UiScale.DEFAULT_SCALE_PERCENT);
+        UiScale.apply(this, UiScale.currentScalePercent());
         pack();
         setLocationRelativeTo(owner);
     }
 
     private void initUI() {
-        JPanel root = new JPanel(new BorderLayout(12, 12));
-        root.setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
+        GradientBackground root = new GradientBackground(new BorderLayout());
+        root.setBorder(new EmptyBorder(26, 30, 26, 30));
 
-        JLabel title = new JLabel("Welcome to Logictory", SwingConstants.CENTER);
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 20f));
-        root.add(title, BorderLayout.NORTH);
-        root.add(buildForm(), BorderLayout.CENTER);
+        RoundedCard card = new RoundedCard(new BorderLayout(0, 16));
+        card.padding(22, 26, 20, 26);
 
-        JButton loginButton = button("Login", this::handleLogin);
-        JPanel buttons = new JPanel(new GridLayout(2, 2, 8, 8));
-        buttons.add(loginButton);
-        buttons.add(button("Register", this::handleRegister));
-        buttons.add(button("Play as Guest", () -> finish(UserSession.guest())));
-        buttons.add(button("Exit", () -> finish(null)));
-        root.add(buttons, BorderLayout.SOUTH);
+        JPanel header = Ui.clear(new GridLayout(0, 1, 0, 4));
+        JLabel mark = Ui.eyebrow("◆  Logictory account");
+        mark.setHorizontalAlignment(SwingConstants.CENTER);
+        JLabel title = Ui.title("Welcome back", 22f);
+        title.setHorizontalAlignment(SwingConstants.CENTER);
+        JLabel subtitle = Ui.dim("Sign in to upload levels and sync schematics.", 12f);
+        subtitle.setHorizontalAlignment(SwingConstants.CENTER);
+        header.add(mark);
+        header.add(title);
+        header.add(subtitle);
+
+        usernameField.setName("login-username");
+        passwordField.setName("login-password");
+        usernameField.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Username");
+        passwordField.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Password (4+ characters)");
+        usernameField.putClientProperty(FlatClientProperties.STYLE, "margin: 6,10,6,10");
+        passwordField.putClientProperty(FlatClientProperties.STYLE, "margin: 6,10,6,10; showRevealButton: true");
+
+        JPanel form = Ui.clear(new GridLayout(0, 1, 0, 6));
+        form.add(Ui.dim("Username", 12f));
+        form.add(usernameField);
+        form.add(Ui.dim("Password", 12f));
+        form.add(passwordField);
+        Ui.foreground(statusLabel, ThemePalette::error);
+        statusLabel.setFont(statusLabel.getFont().deriveFont(Font.BOLD, 12f));
+        form.add(statusLabel);
+
+        JButton loginButton = Ui.primary("Sign In");
+        loginButton.setName("login-submit");
+        loginButton.addActionListener(e -> handleLogin());
+        JButton registerButton = Ui.secondary("Create Account");
+        registerButton.addActionListener(e -> handleRegister());
+        JButton guestButton = Ui.ghost("Continue as Guest");
+        guestButton.addActionListener(e -> finish(UserSession.guest()));
+        JButton cancelButton = Ui.ghost("Cancel");
+        cancelButton.addActionListener(e -> finish(null));
+
+        JPanel buttons = Ui.clear(new GridLayout(0, 1, 0, 8));
+        JPanel main = Ui.clear(new GridLayout(1, 2, 8, 0));
+        main.add(loginButton);
+        main.add(registerButton);
+        JPanel minor = Ui.clear(new GridLayout(1, 2, 8, 0));
+        minor.add(guestButton);
+        minor.add(cancelButton);
+        buttons.add(main);
+        buttons.add(minor);
+
+        card.add(header, BorderLayout.NORTH);
+        card.add(form, BorderLayout.CENTER);
+        card.add(buttons, BorderLayout.SOUTH);
+        root.add(card, BorderLayout.CENTER);
 
         setContentPane(root);
-        // Enter in either field triggers Login.
+        // Enter in either field triggers Sign In.
         getRootPane().setDefaultButton(loginButton);
-    }
-
-    /** Builds the username/password grid with the status line spanning both columns below. */
-    private JPanel buildForm() {
-        JPanel form = new JPanel(new GridBagLayout());
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(6, 6, 6, 6);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-
-        addFormRow(form, gbc, 0, "Username:", usernameField);
-        addFormRow(form, gbc, 1, "Password:", passwordField);
-
-        gbc.gridx = 0;
-        gbc.gridy = 2;
-        gbc.gridwidth = 2;
-        statusLabel.setForeground(ERROR_COLOR);
-        statusLabel.setHorizontalAlignment(SwingConstants.CENTER);
-        form.add(statusLabel, gbc);
-        return form;
-    }
-
-    /** Adds a "label: field" row at {@code row}; the shared constraints object is mutated and reused. */
-    private static void addFormRow(JPanel form, GridBagConstraints gbc, int row, String label, JComponent field) {
-        gbc.gridy = row;
-        gbc.gridx = 0;
-        form.add(new JLabel(label), gbc);
-        gbc.gridx = 1;
-        form.add(field, gbc);
-    }
-
-    private static JButton button(String text, Runnable action) {
-        JButton button = new JButton(text);
-        button.addActionListener(e -> action.run());
-        return button;
     }
 
     /** Records the outcome and closes the dialog, which unblocks {@link #showDialog()}. */
@@ -151,7 +158,7 @@ public class LoginDialog extends JDialog {
     /**
      * Shows the dialog and blocks (it is modal) until it closes.
      *
-     * @return the signed-in, registered or guest session, or {@code null} if the user exited
+     * @return the signed-in, registered or guest session, or {@code null} if the user cancelled
      */
     public UserSession showDialog() {
         setVisible(true);

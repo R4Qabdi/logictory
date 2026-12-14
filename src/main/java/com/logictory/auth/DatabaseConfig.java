@@ -4,6 +4,11 @@ import com.logictory.game.Circuit;
 import com.logictory.game.CircuitState;
 import com.logictory.game.Gate;
 import com.logictory.game.GateType;
+import com.logictory.level.GoalRow;
+import com.logictory.level.Level;
+import com.logictory.level.LevelBoard;
+import com.logictory.level.LevelCategory;
+import com.logictory.level.LevelCodec;
 import com.logictory.schematic.SchematicCodec;
 import org.mindrot.jbcrypt.BCrypt;
 
@@ -73,6 +78,7 @@ public final class DatabaseConfig {
                 author_id INT NOT NULL,
                 name VARCHAR(100) NOT NULL,
                 level_json TEXT NOT NULL,
+                solution_data TEXT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (author_id) REFERENCES users(id) ON DELETE CASCADE
             )
@@ -82,6 +88,10 @@ public final class DatabaseConfig {
     private static final String INSERT_USER_SQL = "INSERT INTO users (username, password_hash) VALUES (?, ?)";
     private static final String COUNT_PUBLIC_SCHEMATICS_SQL =
             "SELECT COUNT(*) FROM schematics WHERE user_id = ? AND is_public = TRUE";
+    private static final String COUNT_AUTHOR_LEVELS_SQL =
+            "SELECT COUNT(*) FROM online_levels WHERE author_id = ?";
+    private static final String INSERT_LEVEL_SQL =
+            "INSERT INTO online_levels (author_id, name, level_json, solution_data) VALUES (?, ?, ?, ?)";
     private static final String INSERT_PUBLIC_SCHEMATIC_SQL =
             "INSERT INTO schematics (user_id, name, data_json, is_public) VALUES (?, ?, ?, TRUE)";
 
@@ -105,12 +115,14 @@ public final class DatabaseConfig {
             stmt.execute(CREATE_SCHEMATICS_TABLE);
             ensureSchematicsPublicColumn(conn);
             stmt.execute(CREATE_ONLINE_LEVELS_TABLE);
+            ensureColumn(conn, "online_levels", "solution_data", "TEXT NULL");
 
             try {
                 seedOnlineSamples(conn);
+                seedOnlineLevels(conn);
             } catch (SQLException | RuntimeException e) {
                 // Sample content is optional: never prevent the app from starting.
-                System.err.println("Warning: Could not seed example online schematics (" + e.getMessage() + ").");
+                System.err.println("Warning: Could not seed example online content (" + e.getMessage() + ").");
             }
         }
     }
@@ -120,10 +132,16 @@ public final class DatabaseConfig {
      * NOT EXISTS} leaves an old {@code schematics} table untouched, so add the column here.
      */
     private static void ensureSchematicsPublicColumn(Connection conn) throws SQLException {
+        ensureColumn(conn, "schematics", "is_public", "BOOLEAN NOT NULL DEFAULT FALSE");
+    }
+
+    /** Adds {@code column} to {@code table} if an older schema lacks it. Names are constants, never user input. */
+    private static void ensureColumn(Connection conn, String table, String column, String definition)
+            throws SQLException {
         try (Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery("SHOW COLUMNS FROM schematics LIKE 'is_public'")) {
+             ResultSet rs = stmt.executeQuery("SHOW COLUMNS FROM " + table + " LIKE '" + column + "'")) {
             if (!rs.next()) {
-                stmt.execute("ALTER TABLE schematics ADD COLUMN is_public BOOLEAN NOT NULL DEFAULT FALSE");
+                stmt.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
             }
         }
     }
@@ -156,6 +174,58 @@ public final class DatabaseConfig {
                 insert.executeUpdate();
             }
         }
+    }
+
+    /** Adds two example community levels, with verified solutions, the first time the database is set up. */
+    private static void seedOnlineLevels(Connection conn) throws SQLException {
+        int authorId = ensureSeedAuthor(conn);
+        try (PreparedStatement count = conn.prepareStatement(COUNT_AUTHOR_LEVELS_SQL)) {
+            count.setInt(1, authorId);
+            try (ResultSet rs = count.executeQuery()) {
+                if (rs.next() && rs.getInt(1) > 0) {
+                    return;
+                }
+            }
+        }
+
+        // Rows A=0,B=1 -> 0, A=1,B=1 -> 1 and A=1,B=0 -> 0; A=B=0 is left untested.
+        Level spotCheck = new Level(LevelCategory.CUSTOM, 0, "Spot Check",
+                "Only three rows are tested. Find the gate that fits them.",
+                List.of("A", "B"), List.of("Y"),
+                List.of(new GoalRow(0b01, 0), new GoalRow(0b11, 1), new GoalRow(0b10, 0)));
+        Circuit spotSolution = new Circuit();
+        spotSolution.restore(LevelBoard.startingState(spotCheck));
+        Gate and = spotSolution.addGate(GateType.AND, 370, 130);
+        wire(spotSolution, spotSolution.gate(1), and, 0);
+        wire(spotSolution, spotSolution.gate(2), and, 1);
+        wire(spotSolution, and, spotSolution.gate(3), 0);
+
+        Level twins = new Level(LevelCategory.CUSTOM, 0, "Twin Lights",
+                "Y copies A while Z lights when A and B differ.",
+                List.of("A", "B"), List.of("Y", "Z"),
+                List.of(new GoalRow(0b00, 0b00), new GoalRow(0b01, 0b10),
+                        new GoalRow(0b10, 0b11), new GoalRow(0b11, 0b01)));
+        Circuit twinsSolution = new Circuit();
+        twinsSolution.restore(LevelBoard.startingState(twins));
+        Gate xor = twinsSolution.addGate(GateType.XOR, 370, 190);
+        wire(twinsSolution, twinsSolution.gate(1), xor, 0);
+        wire(twinsSolution, twinsSolution.gate(2), xor, 1);
+        wire(twinsSolution, twinsSolution.gate(1), twinsSolution.gate(3), 0);
+        wire(twinsSolution, xor, twinsSolution.gate(4), 0);
+
+        try (PreparedStatement insert = conn.prepareStatement(INSERT_LEVEL_SQL)) {
+            insertLevel(insert, authorId, spotCheck, spotSolution.snapshot());
+            insertLevel(insert, authorId, twins, twinsSolution.snapshot());
+        }
+    }
+
+    private static void insertLevel(PreparedStatement insert, int authorId, Level level, CircuitState solution)
+            throws SQLException {
+        insert.setInt(1, authorId);
+        insert.setString(2, level.name());
+        insert.setString(3, LevelCodec.encode(level));
+        insert.setString(4, SchematicCodec.encode(solution));
+        insert.executeUpdate();
     }
 
     private static boolean hasPublicSchematics(Connection conn, int userId) throws SQLException {

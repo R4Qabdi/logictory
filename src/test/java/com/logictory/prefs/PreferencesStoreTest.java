@@ -1,6 +1,7 @@
 package com.logictory.prefs;
 
 import com.logictory.ui.freeplay.WireStyle;
+import com.logictory.ui.theme.ThemeMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -48,5 +49,29 @@ class PreferencesStoreTest {
         assertEquals(true, preferences.showGrid());
         assertEquals(true, preferences.snapToGrid());
         assertEquals(200, preferences.uiScalePercent());
+    }
+
+    @Test
+    void themeRoundTripsAndUnknownThemeFallsBackToLight() throws IOException {
+        Path file = tempDir.resolve("preferences.properties");
+        PreferencesStore store = new PreferencesStore(file);
+        AppPreferences dark = AppPreferences.defaults().withTheme(ThemeMode.DARK);
+
+        store.save(dark);
+        assertEquals(ThemeMode.DARK, store.load().theme());
+
+        Files.writeString(file, "theme=NEON\n");
+        assertEquals(ThemeMode.LIGHT, store.load().theme());
+    }
+
+    @Test
+    void boardChangesKeepTheThemeAndScale() {
+        AppPreferences dark = new AppPreferences(WireStyle.SQUARE, true, true, 150, ThemeMode.DARK);
+
+        AppPreferences changed = dark.withBoard(WireStyle.BEZIER, false, false);
+
+        assertEquals(ThemeMode.DARK, changed.theme());
+        assertEquals(150, changed.uiScalePercent());
+        assertEquals(WireStyle.BEZIER, changed.wireStyle());
     }
 }

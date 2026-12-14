@@ -1,9 +1,10 @@
 package com.logictory;
 
-import com.formdev.flatlaf.FlatDarkLaf;
 import com.logictory.auth.DatabaseConfig;
 import com.logictory.auth.UserSession;
+import com.logictory.prefs.PreferencesStore;
 import com.logictory.ui.AppFrame;
+import com.logictory.ui.theme.ThemeManager;
 
 import javax.swing.*;
 import java.sql.SQLException;
@@ -18,7 +19,8 @@ public final class Main {
 
     /** Starts Logictory; command-line arguments are ignored. */
     public static void main(String[] args) {
-        FlatDarkLaf.setup();
+        // Install the saved light/dark pastel theme before any component is created.
+        ThemeManager.apply(new PreferencesStore().load().theme());
         initializeDatabase();
 
         SwingUtilities.invokeLater(() -> {
